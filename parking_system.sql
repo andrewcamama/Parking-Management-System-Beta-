@@ -1,10 +1,10 @@
 -- ============================================================
 -- PARKING MANAGEMENT SYSTEM (MySQL Database Script)
 -- ============================================================
-
 DROP DATABASE IF EXISTS parking_db;
-CREATE DATABASE parking_db;
+CREATE DATABASE parking_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE parking_db;
+SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------
 -- 1. TABLES
@@ -685,20 +685,33 @@ INSERT INTO subscriptions (customer_id, plan_name, start_date, end_date, monthly
 (3, 'Monthly', DATE_SUB(CURDATE(), INTERVAL 40 DAY), DATE_SUB(CURDATE(), INTERVAL 10 DAY), 1500.00, 'Active');
 
 -- Sample vehicle entries using stored procedure
-CALL sp_RegisterVehicleEntry('ABC-1234', 'Car', 1);       -- Subscriber car parked at A1
-CALL sp_RegisterVehicleEntry('NON-4444', 'Car', NULL);    -- Walk-in car auto-assigned to A2
-CALL sp_RegisterVehicleEntry('MOTO-777', 'Motorcycle', 6); -- Walk-in motorcycle parked at M1
+-- Sample parked vehicles (trigger marks their slots as Occupied)
+-- Sample parked vehicles (trigger marks their slots as Occupied)
+INSERT INTO parking_tickets (plate_number, vehicle_type, slot_id, customer_id) VALUES
+('ABC-1234', 'Car', 1, 1),
+('NON-4444', 'Car', 2, NULL),
+('MOTO-777', 'Motorcycle', 6, NULL);
 
 -- Simulate one completed exit from 3 hours ago so revenue is non-zero
+-- (trigger frees the slot and logs the exit)
 UPDATE parking_tickets
-SET entry_time = DATE_SUB(NOW(), INTERVAL 3 HOUR)
+SET entry_time = DATE_SUB(NOW(), INTERVAL 3 HOUR),
+    exit_time = NOW(),
+    total_hours = 3,
+    fee_amount = 60.00,
+    ticket_status = 'Completed'
 WHERE plate_number = 'MOTO-777' AND ticket_status = 'Parked';
 
-CALL sp_ProcessVehicleExit('MOTO-777');
-
 -- ------------------------------------------------------------
--- 6. TEST QUERIES (Run to verify)
+-- 6. TEST QUERIES (run these one at a time in the SQL tab, not during import)
 -- ------------------------------------------------------------
+-- CALL sp_get_dashboard_summary();
+-- CALL sp_get_slots('ALL');
+-- CALL sp_get_active_tickets();
+-- CALL sp_get_customers();
+-- SELECT fn_CheckSubscriptionStatus('ABC-1234') AS juan_status;
+-- SELECT fn_CheckSubscriptionStatus('VAN-9012') AS pedro_status;
+-- SELECT fn_CalculateParkingFee('Car', DATE_SUB(NOW(), INTERVAL 3 HOUR), NOW(), 0) AS walkin_car_3hrs_fee;
 
 CALL sp_get_dashboard_summary();
 CALL sp_get_slots('ALL');
