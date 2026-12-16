@@ -1,5 +1,5 @@
 -- ============================================================
--- PARKING MANAGEMENT SYSTEM - STAGE 1 (MySQL Database Script)
+-- PARKING MANAGEMENT SYSTEM (MySQL Database Script)
 -- ============================================================
 
 DROP DATABASE IF EXISTS parking_db;
@@ -61,33 +61,48 @@ CREATE TABLE activity_logs (
 );
 
 -- ------------------------------------------------------------
--- 2. FUNCTIONS (Fee calculation & subscription check)
+-- 2. FUNCTIONS (Subscription status & fee calculation)
 -- ------------------------------------------------------------
 
 DELIMITER //
 
--- Returns 1 if plate has an active subscription today, otherwise 0
-CREATE FUNCTION fn_has_active_subscription(p_plate VARCHAR(20))
-RETURNS TINYINT
+-- Returns 'Active', 'Expired', or 'None' based on latest subscription dates and status
+CREATE FUNCTION fn_CheckSubscriptionStatus(p_plate VARCHAR(20))
+RETURNS VARCHAR(20)
 DETERMINISTIC
 READS SQL DATA
 BEGIN
-    DECLARE v_active TINYINT DEFAULT 0;
+    DECLARE v_status VARCHAR(20) DEFAULT NULL;
+    DECLARE v_start DATE DEFAULT NULL;
+    DECLARE v_end DATE DEFAULT NULL;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_status = NULL;
 
-    SELECT 1 INTO v_active
+    IF p_plate IS NULL OR TRIM(p_plate) = '' THEN
+        RETURN 'None';
+    END IF;
+
+    SELECT s.status, s.start_date, s.end_date
+    INTO v_status, v_start, v_end
     FROM customers c
     INNER JOIN subscriptions s ON c.customer_id = s.customer_id
     WHERE c.plate_number = UPPER(TRIM(p_plate))
-      AND s.status = 'Active'
-      AND CURDATE() BETWEEN s.start_date AND s.end_date
+    ORDER BY s.subscription_id DESC
     LIMIT 1;
 
-    RETURN IFNULL(v_active, 0);
+    IF v_status IS NULL OR v_status = 'Cancelled' THEN
+        RETURN 'None';
+    END IF;
+
+    IF v_status = 'Active' AND CURDATE() BETWEEN v_start AND v_end THEN
+        RETURN 'Active';
+    END IF;
+
+    RETURN 'Expired';
 END //
 
 -- Calculates parking fee based on vehicle type, duration, and subscription
 -- Rates: Motorcycle = 20/hr, Car = 40/hr, Van = 60/hr (minimum 1 hour; free for subscribers)
-CREATE FUNCTION fn_calculate_parking_fee(
+CREATE FUNCTION fn_CalculateParkingFee(
     p_vehicle_type VARCHAR(20),
     p_entry_time DATETIME,
     p_exit_time DATETIME,
@@ -187,8 +202,52 @@ BEGIN
     LIMIT 10;
 END //
 
--- 4.2 Vehicle Entry (pass p_slot_id = NULL or 0 to auto-assign first available slot)
-CREATE PROCEDURE sp_vehicle_entry(
+-- 4.2 Assign or validate a parking slot for a vehicle type
+CREATE PROCEDURE sp_AssignParkingSlot(
+    IN p_vehicle_type VARCHAR(20),
+    IN p_slot_id INT,
+    OUT o_slot_id INT
+)
+BEGIN
+    DECLARE v_slot_status VARCHAR(20) DEFAULT NULL;
+    DECLARE v_slot_vtype VARCHAR(20) DEFAULT NULL;
+
+    SET o_slot_id = NULL;
+
+    IF p_slot_id IS NULL OR p_slot_id = 0 THEN
+        SET o_slot_id = (
+            SELECT slot_id
+            FROM parking_slots
+            WHERE status = 'Available' AND vehicle_type = p_vehicle_type
+            ORDER BY slot_id
+            LIMIT 1
+        );
+
+        IF o_slot_id IS NULL THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No available slots for this vehicle type.';
+        END IF;
+    ELSE
+        SET v_slot_status = (SELECT status FROM parking_slots WHERE slot_id = p_slot_id);
+        SET v_slot_vtype = (SELECT vehicle_type FROM parking_slots WHERE slot_id = p_slot_id);
+
+        IF v_slot_status IS NULL THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not exist.';
+        END IF;
+
+        IF v_slot_status <> 'Available' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot is not available.';
+        END IF;
+
+        IF v_slot_vtype <> p_vehicle_type THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not match the vehicle type.';
+        END IF;
+
+        SET o_slot_id = p_slot_id;
+    END IF;
+END //
+
+-- 4.3 Vehicle Entry (pass p_slot_id = NULL or 0 to auto-assign first available slot)
+CREATE PROCEDURE sp_RegisterVehicleEntry(
     IN p_plate VARCHAR(20),
     IN p_vehicle_type VARCHAR(20),
     IN p_slot_id INT
@@ -197,8 +256,6 @@ BEGIN
     DECLARE v_plate VARCHAR(20);
     DECLARE v_already_parked INT DEFAULT 0;
     DECLARE v_slot_id INT DEFAULT NULL;
-    DECLARE v_slot_status VARCHAR(20) DEFAULT NULL;
-    DECLARE v_slot_vtype VARCHAR(20) DEFAULT NULL;
     DECLARE v_customer_id INT DEFAULT NULL;
 
     SET v_plate = UPPER(TRIM(p_plate));
@@ -220,37 +277,8 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This vehicle is already parked inside.';
     END IF;
 
-    -- Auto-assign slot or validate chosen slot
-    IF p_slot_id IS NULL OR p_slot_id = 0 THEN
-        SET v_slot_id = (
-            SELECT slot_id
-            FROM parking_slots
-            WHERE status = 'Available' AND vehicle_type = p_vehicle_type
-            ORDER BY slot_id
-            LIMIT 1
-        );
-
-        IF v_slot_id IS NULL THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No available slots for this vehicle type.';
-        END IF;
-    ELSE
-        SET v_slot_status = (SELECT status FROM parking_slots WHERE slot_id = p_slot_id);
-        SET v_slot_vtype = (SELECT vehicle_type FROM parking_slots WHERE slot_id = p_slot_id);
-
-        IF v_slot_status IS NULL THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not exist.';
-        END IF;
-
-        IF v_slot_status <> 'Available' THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot is not available.';
-        END IF;
-
-        IF v_slot_vtype <> p_vehicle_type THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not match the vehicle type.';
-        END IF;
-
-        SET v_slot_id = p_slot_id;
-    END IF;
+    -- Auto-pick or validate the parking slot
+    CALL sp_AssignParkingSlot(p_vehicle_type, p_slot_id, v_slot_id);
 
     -- Link customer if plate belongs to a registered customer
     SET v_customer_id = (
@@ -271,13 +299,13 @@ BEGIN
         s.slot_code,
         s.floor_level,
         t.entry_time,
-        fn_has_active_subscription(t.plate_number) AS is_subscriber
+        IF(fn_CheckSubscriptionStatus(t.plate_number) = 'Active', 1, 0) AS is_subscriber
     FROM parking_tickets t
     INNER JOIN parking_slots s ON t.slot_id = s.slot_id
     WHERE t.ticket_id = LAST_INSERT_ID();
 END //
 
--- 4.3 Slot Monitoring (pass NULL or 'ALL' to see all slots)
+-- 4.4 Slot Monitoring (pass NULL or 'ALL' to see all slots)
 CREATE PROCEDURE sp_get_slots(IN p_status VARCHAR(20))
 BEGIN
     SELECT
@@ -289,7 +317,7 @@ BEGIN
         t.ticket_id,
         t.plate_number,
         t.entry_time,
-        fn_has_active_subscription(t.plate_number) AS is_subscriber
+        IF(fn_CheckSubscriptionStatus(t.plate_number) = 'Active', 1, 0) AS is_subscriber
     FROM parking_slots s
     LEFT JOIN parking_tickets t
         ON s.slot_id = t.slot_id AND t.ticket_status = 'Parked'
@@ -297,7 +325,7 @@ BEGIN
     ORDER BY s.slot_code;
 END //
 
--- 4.4 Update Slot Status (toggle between Available and Maintenance)
+-- 4.5 Update Slot Status (toggle between Available and Maintenance)
 CREATE PROCEDURE sp_update_slot_status(
     IN p_slot_id INT,
     IN p_status VARCHAR(20)
@@ -329,7 +357,7 @@ BEGIN
     SELECT * FROM parking_slots WHERE slot_id = p_slot_id;
 END //
 
--- 4.5 List currently parked vehicles with live estimated fee (for Vehicle Exit page)
+-- 4.6 List currently parked vehicles with live estimated fee (for Vehicle Exit page)
 CREATE PROCEDURE sp_get_active_tickets()
 BEGIN
     SELECT
@@ -340,12 +368,12 @@ BEGIN
         s.floor_level,
         t.entry_time,
         GREATEST(1, CEIL(TIMESTAMPDIFF(MINUTE, t.entry_time, NOW()) / 60)) AS estimated_hours,
-        fn_has_active_subscription(t.plate_number) AS is_subscriber,
-        fn_calculate_parking_fee(
+        IF(fn_CheckSubscriptionStatus(t.plate_number) = 'Active', 1, 0) AS is_subscriber,
+        fn_CalculateParkingFee(
             t.vehicle_type,
             t.entry_time,
             NOW(),
-            fn_has_active_subscription(t.plate_number)
+            IF(fn_CheckSubscriptionStatus(t.plate_number) = 'Active', 1, 0)
         ) AS estimated_fee
     FROM parking_tickets t
     INNER JOIN parking_slots s ON t.slot_id = s.slot_id
@@ -353,8 +381,8 @@ BEGIN
     ORDER BY t.entry_time DESC;
 END //
 
--- 4.6 Vehicle Exit (compute fee, complete ticket, trigger frees slot)
-CREATE PROCEDURE sp_vehicle_exit(IN p_plate VARCHAR(20))
+-- 4.7 Vehicle Exit (compute fee, complete ticket, trigger frees slot)
+CREATE PROCEDURE sp_ProcessVehicleExit(IN p_plate VARCHAR(20))
 BEGIN
     DECLARE v_plate VARCHAR(20);
     DECLARE v_ticket_id INT DEFAULT NULL;
@@ -388,9 +416,9 @@ BEGIN
     WHERE ticket_id = v_ticket_id;
 
     SET v_exit_time = NOW();
-    SET v_is_sub = fn_has_active_subscription(v_plate);
+    SET v_is_sub = IF(fn_CheckSubscriptionStatus(v_plate) = 'Active', 1, 0);
     SET v_hours = GREATEST(1, CEIL(TIMESTAMPDIFF(MINUTE, v_entry_time, v_exit_time) / 60));
-    SET v_fee = fn_calculate_parking_fee(v_vehicle_type, v_entry_time, v_exit_time, v_is_sub);
+    SET v_fee = fn_CalculateParkingFee(v_vehicle_type, v_entry_time, v_exit_time, v_is_sub);
 
     UPDATE parking_tickets
     SET exit_time = v_exit_time,
@@ -415,7 +443,7 @@ BEGIN
     WHERE t.ticket_id = v_ticket_id;
 END //
 
--- 4.7 List Customers and their Subscriptions
+-- 4.8 List Customers and their latest Subscription (status computed from dates)
 CREATE PROCEDURE sp_get_customers()
 BEGIN
     SELECT
@@ -429,14 +457,19 @@ BEGIN
         s.start_date,
         s.end_date,
         s.monthly_fee,
-        s.status
+        fn_CheckSubscriptionStatus(c.plate_number) AS status
     FROM customers c
-    LEFT JOIN subscriptions s ON c.customer_id = s.customer_id
+    LEFT JOIN subscriptions s
+        ON s.subscription_id = (
+            SELECT MAX(s2.subscription_id)
+            FROM subscriptions s2
+            WHERE s2.customer_id = c.customer_id
+        )
     ORDER BY c.customer_id DESC;
 END //
 
--- 4.8 Add a new Customer + Subscription
-CREATE PROCEDURE sp_add_customer_subscription(
+-- 4.9 Register a Customer + Subscription (rejects overlapping active subscriptions)
+CREATE PROCEDURE sp_RegisterSubscription(
     IN p_full_name VARCHAR(100),
     IN p_phone VARCHAR(20),
     IN p_plate VARCHAR(20),
@@ -445,23 +478,18 @@ CREATE PROCEDURE sp_add_customer_subscription(
 )
 BEGIN
     DECLARE v_plate VARCHAR(20);
-    DECLARE v_exists INT DEFAULT 0;
-    DECLARE v_customer_id INT;
+    DECLARE v_customer_id INT DEFAULT NULL;
     DECLARE v_months INT DEFAULT 1;
     DECLARE v_fee DECIMAL(10, 2) DEFAULT 1500.00;
+    DECLARE v_start DATE;
+    DECLARE v_end DATE;
+    DECLARE v_overlap_count INT DEFAULT 0;
+    DECLARE v_sub_id INT;
 
     SET v_plate = UPPER(TRIM(p_plate));
 
     IF TRIM(p_full_name) = '' OR TRIM(p_phone) = '' OR v_plate = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Name, phone, and plate number are required.';
-    END IF;
-
-    SELECT COUNT(*) INTO v_exists
-    FROM customers
-    WHERE plate_number = v_plate;
-
-    IF v_exists > 0 THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A customer with this plate number already exists.';
     END IF;
 
     CASE p_plan_name
@@ -477,20 +505,39 @@ BEGIN
             SET v_fee = 1500.00;
     END CASE;
 
-    INSERT INTO customers (full_name, phone, plate_number, vehicle_type)
-    VALUES (TRIM(p_full_name), TRIM(p_phone), v_plate, p_vehicle_type);
+    SET v_start = CURDATE();
+    SET v_end = DATE_ADD(v_start, INTERVAL v_months MONTH);
 
-    SET v_customer_id = LAST_INSERT_ID();
+    SET v_customer_id = (
+        SELECT customer_id
+        FROM customers
+        WHERE plate_number = v_plate
+        LIMIT 1
+    );
+
+    IF v_customer_id IS NULL THEN
+        INSERT INTO customers (full_name, phone, plate_number, vehicle_type)
+        VALUES (TRIM(p_full_name), TRIM(p_phone), v_plate, p_vehicle_type);
+
+        SET v_customer_id = LAST_INSERT_ID();
+    ELSE
+        -- Reject if customer already has an active subscription overlapping the new period
+        SELECT COUNT(*) INTO v_overlap_count
+        FROM subscriptions
+        WHERE customer_id = v_customer_id
+          AND status = 'Active'
+          AND start_date <= v_end
+          AND end_date >= v_start;
+
+        IF v_overlap_count > 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Customer already has an active subscription overlapping this period.';
+        END IF;
+    END IF;
 
     INSERT INTO subscriptions (customer_id, plan_name, start_date, end_date, monthly_fee, status)
-    VALUES (
-        v_customer_id,
-        p_plan_name,
-        CURDATE(),
-        DATE_ADD(CURDATE(), INTERVAL v_months MONTH),
-        v_fee,
-        'Active'
-    );
+    VALUES (v_customer_id, p_plan_name, v_start, v_end, v_fee, 'Active');
+
+    SET v_sub_id = LAST_INSERT_ID();
 
     INSERT INTO activity_logs (action_type, description)
     VALUES ('SUBSCRIPTION', CONCAT('New ', p_plan_name, ' plan for ', v_plate));
@@ -506,13 +553,13 @@ BEGIN
         s.start_date,
         s.end_date,
         s.monthly_fee,
-        s.status
+        fn_CheckSubscriptionStatus(c.plate_number) AS status
     FROM customers c
-    INNER JOIN subscriptions s ON c.customer_id = s.customer_id
+    INNER JOIN subscriptions s ON s.subscription_id = v_sub_id
     WHERE c.customer_id = v_customer_id;
 END //
 
--- 4.9 Renew or Cancel a Subscription
+-- 4.10 Renew or Cancel a Subscription
 CREATE PROCEDURE sp_update_subscription_status(
     IN p_subscription_id INT,
     IN p_action VARCHAR(20)
@@ -589,33 +636,26 @@ INSERT INTO subscriptions (customer_id, plan_name, start_date, end_date, monthly
 (3, 'Monthly', DATE_SUB(CURDATE(), INTERVAL 40 DAY), DATE_SUB(CURDATE(), INTERVAL 10 DAY), 1500.00, 'Active');
 
 -- Sample vehicle entries using stored procedure
-CALL sp_vehicle_entry('ABC-1234', 'Car', 1);       -- Subscriber car parked at A1
-CALL sp_vehicle_entry('NON-4444', 'Car', NULL);    -- Walk-in car auto-assigned to A2
-CALL sp_vehicle_entry('MOTO-777', 'Motorcycle', 6); -- Walk-in motorcycle parked at M1
+CALL sp_RegisterVehicleEntry('ABC-1234', 'Car', 1);       -- Subscriber car parked at A1
+CALL sp_RegisterVehicleEntry('NON-4444', 'Car', NULL);    -- Walk-in car auto-assigned to A2
+CALL sp_RegisterVehicleEntry('MOTO-777', 'Motorcycle', 6); -- Walk-in motorcycle parked at M1
 
 -- Simulate one completed exit from 3 hours ago so revenue is non-zero
 UPDATE parking_tickets
 SET entry_time = DATE_SUB(NOW(), INTERVAL 3 HOUR)
 WHERE plate_number = 'MOTO-777' AND ticket_status = 'Parked';
 
-CALL sp_vehicle_exit('MOTO-777');
+CALL sp_ProcessVehicleExit('MOTO-777');
 
 -- ------------------------------------------------------------
--- 6. TEST QUERIES (Run to verify Stage 1)
+-- 6. TEST QUERIES (Run to verify)
 -- ------------------------------------------------------------
 
--- Check dashboard counts and activity logs
 CALL sp_get_dashboard_summary();
-
--- Check all slots and who is parked in them
 CALL sp_get_slots('ALL');
-
--- Check currently parked vehicles and their live estimated fees
 CALL sp_get_active_tickets();
-
--- Check customers and subscriptions (Pedro's should automatically show 'Expired')
 CALL sp_get_customers();
 
--- Test functions directly
-SELECT fn_has_active_subscription('ABC-1234') AS subscriber_check;
-SELECT fn_calculate_parking_fee('Car', DATE_SUB(NOW(), INTERVAL 3 HOUR), NOW(), 0) AS walkin_car_3hrs_fee;
+SELECT fn_CheckSubscriptionStatus('ABC-1234') AS juan_status;
+SELECT fn_CheckSubscriptionStatus('VAN-9012') AS pedro_status;
+SELECT fn_CalculateParkingFee('Car', DATE_SUB(NOW(), INTERVAL 3 HOUR), NOW(), 0) AS walkin_car_3hrs_fee;

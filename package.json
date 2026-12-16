@@ -5,9 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node app.js",
-    "dev": "node app.js",
-    "build": "node -e \"console.log('Backend ready')\"",
-    "lint": "node --check app.js db.js"
+    "dev": "node app.js"
   },
   "dependencies": {
     "dotenv": "^17.2.3",

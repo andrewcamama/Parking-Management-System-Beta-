@@ -55,7 +55,7 @@ app.put('/api/slots/:slot_id', async (req, res) => {
 app.post('/api/entry', async (req, res) => {
   try {
     const { plate_number, vehicle_type, slot_id } = req.body;
-    const [results] = await pool.query('CALL sp_vehicle_entry(?, ?, ?)', [
+    const [results] = await pool.query('CALL sp_RegisterVehicleEntry(?, ?, ?)', [
       plate_number || '',
       vehicle_type || '',
       slot_id || null
@@ -70,7 +70,7 @@ app.post('/api/entry', async (req, res) => {
 app.post('/api/exit', async (req, res) => {
   try {
     const { plate_number } = req.body;
-    const [results] = await pool.query('CALL sp_vehicle_exit(?)', [
+    const [results] = await pool.query('CALL sp_ProcessVehicleExit(?)', [
       plate_number || ''
     ]);
     res.json({ success: true, data: results[0][0] });
@@ -103,24 +103,7 @@ app.get('/api/customers', async (req, res) => {
 app.post('/api/customers', async (req, res) => {
   try {
     const { full_name, phone, plate_number, vehicle_type, plan_name } = req.body;
-    const [results] = await pool.query('CALL sp_add_customer_subscription(?, ?, ?, ?, ?)', [
-      full_name || '',
-      phone || '',
-      plate_number || '',
-      vehicle_type || 'Car',
-      plan_name || 'Monthly'
-    ]);
-    res.json({ success: true, data: results[0][0] });
-  } catch (err) {
-    res.status(400).json({ success: false, message: err.sqlMessage || err.message });
-  }
-});
-
-// Register a new customer and subscription plan
-app.post('/api/subscriptions', async (req, res) => {
-  try {
-    const { full_name, phone, plate_number, vehicle_type, plan_name } = req.body;
-    const [results] = await pool.query('CALL sp_add_customer_subscription(?, ?, ?, ?, ?)', [
+    const [results] = await pool.query('CALL sp_RegisterSubscription(?, ?, ?, ?, ?)', [
       full_name || '',
       phone || '',
       plate_number || '',
@@ -155,12 +138,12 @@ app.get('/api/subscriptions/:customer_id', async (req, res) => {
         c.customer_id,
         c.full_name,
         c.plate_number,
-        fn_has_active_subscription(c.plate_number) AS is_active,
+        IF(fn_CheckSubscriptionStatus(c.plate_number) = 'Active', 1, 0) AS is_active,
         s.subscription_id,
         s.plan_name,
         s.start_date,
         s.end_date,
-        s.status
+        fn_CheckSubscriptionStatus(c.plate_number) AS status
       FROM customers c
       LEFT JOIN subscriptions s ON c.customer_id = s.customer_id
       WHERE c.customer_id = ?
