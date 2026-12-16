@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vehicle Entry - Parking Management System</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">Parking Management System</div>
+    <div class="nav-links">
+      <a href="index.html" class="nav-link">Dashboard</a>
+      <a href="entry.html" class="nav-link active">Entry</a>
+      <a href="slots.html" class="nav-link">Slots</a>
+      <a href="exit.html" class="nav-link">Exit</a>
+      <a href="customers.html" class="nav-link">Customers</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <h1 class="page-title">Vehicle Entry</h1>
+    <p class="page-subtitle">Record an incoming vehicle and assign an available slot. <a href="index.html">Back to Dashboard</a></p>
+
+    <div id="message-box" class="message-box" role="alert" aria-live="polite"></div>
+    <p id="loading-status" class="loading-text">Loading...</p>
+
+    <section class="panel">
+      <h2 class="panel-title">New Entry Form</h2>
+      <form id="entry-form" novalidate>
+        <div class="form-group">
+          <label for="customer-select">Registered Customer (Optional)</label>
+          <select id="customer-select">
+            <option value="">Walk-in Customer (Enter details below)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="plate-number">Plate Number *</label>
+          <input
+            type="text"
+            id="plate-number"
+            placeholder="e.g. ABC 1234"
+            maxlength="15"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="vehicle-type">Vehicle Type *</label>
+          <select id="vehicle-type" required>
+            <option value="Car">Car</option>
+            <option value="Motorcycle">Motorcycle</option>
+            <option value="Van">Van</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="slot-select">Parking Slot (Optional)</label>
+          <select id="slot-select">
+            <option value="">Auto-assign first available slot</option>
+          </select>
+        </div>
+
+        <button type="submit" id="entry-submit-btn" class="btn btn-primary">Record Vehicle Entry</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+  <script>
+    let customersList = [];
+
+    // Load registered customers and available slots into dropdowns
+    async function loadEntryOptions() {
+      const statusEl = document.getElementById('loading-status');
+      statusEl.textContent = 'Loading...';
+
+      const [custRes, slotRes] = await Promise.all([
+        apiRequest('/api/customers'),
+        apiRequest('/api/slots?status=Available')
+      ]);
+
+      statusEl.textContent = '';
+
+      if (custRes.success) {
+        customersList = custRes.data || [];
+        const custSelect = document.getElementById('customer-select');
+        custSelect.innerHTML = '<option value="">Walk-in Customer (Enter details below)</option>' +
+          customersList
+            .map((c) => {
+              const badge = c.status === 'Active' ? ' [Active Sub]' : '';
+              return `<option value="${c.customer_id}">${escapeHtml(c.full_name)} - ${escapeHtml(c.plate_number)}${badge}</option>`;
+            })
+            .join('');
+      }
+
+      if (slotRes.success) {
+        const slots = slotRes.data || [];
+        const slotSelect = document.getElementById('slot-select');
+        slotSelect.innerHTML = '<option value="">Auto-assign first available slot</option>' +
+          slots
+            .map((s) => `<option value="${s.slot_id}">${escapeHtml(s.slot_code)} (${escapeHtml(s.vehicle_type)} - ${escapeHtml(s.floor_level)})</option>`)
+            .join('');
+      } else {
+        showMessage('error', slotRes.message);
+      }
+    }
+
+    // Auto-fill plate and vehicle type when selecting a registered customer
+    document.getElementById('customer-select').addEventListener('change', (e) => {
+      const selectedId = Number(e.target.value);
+      const found = customersList.find((c) => c.customer_id === selectedId);
+      if (found) {
+        document.getElementById('plate-number').value = found.plate_number;
+        document.getElementById('vehicle-type').value = found.vehicle_type;
+      }
+    });
+
+    // Validate inputs and submit vehicle entry
+    document.getElementById('entry-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearMessage();
+
+      const plate = document.getElementById('plate-number').value.trim().toUpperCase();
+      const vehicleType = document.getElementById('vehicle-type').value;
+      const slotId = document.getElementById('slot-select').value;
+      const submitBtn = document.getElementById('entry-submit-btn');
+
+      if (!plate) {
+        showMessage('warning', 'Please enter a plate number.');
+        document.getElementById('plate-number').focus();
+        return;
+      }
+
+      if (!isValidPlate(plate)) {
+        showMessage('warning', 'Please enter a valid plate number (3 to 15 letters/numbers, e.g. ABC 1234).');
+        document.getElementById('plate-number').focus();
+        return;
+      }
+
+      setButtonLoading(submitBtn, true, 'Recording...');
+
+      const result = await apiRequest('/api/entry', {
+        method: 'POST',
+        body: JSON.stringify({
+          plate_number: plate,
+          vehicle_type: vehicleType,
+          slot_id: slotId ? Number(slotId) : null
+        })
+      });
+
+      setButtonLoading(submitBtn, false);
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      const ticket = result.data;
+      const subText = ticket.is_subscriber ? ' (Active Subscriber - Free Parking)' : '';
+      showMessage(
+        'success',
+        `Vehicle ${ticket.plate_number} parked at Slot ${ticket.slot_code} (${ticket.floor_level})${subText}.`
+      );
+
+      document.getElementById('entry-form').reset();
+      loadEntryOptions();
+    });
+
+    loadEntryOptions();
+  </script>
+</body>
+</html>

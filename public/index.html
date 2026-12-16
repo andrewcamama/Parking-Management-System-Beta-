@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard - Parking Management System</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">Parking Management System</div>
+    <div class="nav-links">
+      <a href="index.html" class="nav-link active">Dashboard</a>
+      <a href="entry.html" class="nav-link">Entry</a>
+      <a href="slots.html" class="nav-link">Slots</a>
+      <a href="exit.html" class="nav-link">Exit</a>
+      <a href="customers.html" class="nav-link">Customers</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <h1 class="page-title">Dashboard</h1>
+    <p class="page-subtitle">Live parking overview (auto-refreshes every 10 seconds)</p>
+
+    <div id="message-box" class="message-box" role="alert" aria-live="polite"></div>
+    <p id="loading-status" class="loading-text">Loading...</p>
+
+    <section class="cards-grid">
+      <div class="card">
+        <div class="card-label">Total Parking Slots</div>
+        <div class="card-value" id="total-slots">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Available Slots</div>
+        <div class="card-value" id="available-slots">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Occupied Slots</div>
+        <div class="card-value" id="occupied-slots">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Active Vehicles Parked</div>
+        <div class="card-value" id="active-parked">-</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Recent Parking Activity</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Details</th>
+              <th>Time</th>
+            </tr>
+          </thead>
+          <tbody id="logs-body">
+            <tr>
+              <td colspan="3">Loading activity...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+  <script>
+    // Fetch dashboard summary and activity logs from the backend
+    async function loadDashboard() {
+      const statusEl = document.getElementById('loading-status');
+      statusEl.textContent = 'Loading...';
+
+      const result = await apiRequest('/api/dashboard');
+      statusEl.textContent = '';
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      clearMessage();
+      const data = result.data;
+
+      document.getElementById('total-slots').textContent = data.total_slots ?? 0;
+      document.getElementById('available-slots').textContent = data.available_slots ?? 0;
+      document.getElementById('occupied-slots').textContent = data.occupied_slots ?? 0;
+      document.getElementById('active-parked').textContent = data.active_parked ?? 0;
+
+      const tbody = document.getElementById('logs-body');
+      const logs = data.recent_logs || [];
+
+      if (logs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="3">No activity recorded yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = logs
+        .map((log) => {
+          return `
+            <tr>
+              <td><strong>${escapeHtml(log.action_type)}</strong></td>
+              <td>${escapeHtml(log.description)}</td>
+              <td>${escapeHtml(formatDateTime(log.logged_at))}</td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    // Load immediately and refresh every 10 seconds
+    loadDashboard();
+    setInterval(loadDashboard, 10000);
+  </script>
+</body>
+</html>

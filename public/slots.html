@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slot Monitoring - Parking Management System</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">Parking Management System</div>
+    <div class="nav-links">
+      <a href="index.html" class="nav-link">Dashboard</a>
+      <a href="entry.html" class="nav-link">Entry</a>
+      <a href="slots.html" class="nav-link active">Slots</a>
+      <a href="exit.html" class="nav-link">Exit</a>
+      <a href="customers.html" class="nav-link">Customers</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <h1 class="page-title">Slot Monitoring</h1>
+    <p class="page-subtitle">View live slot status grouped by floor area. <a href="index.html">Back to Dashboard</a></p>
+
+    <div id="message-box" class="message-box" role="alert" aria-live="polite"></div>
+
+    <div class="toolbar">
+      <div class="form-group">
+        <label for="status-filter">Filter by Status</label>
+        <select id="status-filter">
+          <option value="ALL">All Slots</option>
+          <option value="Available">Available</option>
+          <option value="Occupied">Occupied</option>
+          <option value="Maintenance">Maintenance</option>
+        </select>
+      </div>
+      <button type="button" id="refresh-btn" class="btn btn-secondary">Refresh Slots</button>
+    </div>
+
+    <p id="loading-status" class="loading-text">Loading...</p>
+    <div id="slots-container"></div>
+  </main>
+
+  <script src="script.js"></script>
+  <script>
+    // Load slots from backend and group them by floor_level
+    async function loadSlots() {
+      const statusEl = document.getElementById('loading-status');
+      const refreshBtn = document.getElementById('refresh-btn');
+      const filter = document.getElementById('status-filter').value;
+
+      statusEl.textContent = 'Loading...';
+      setButtonLoading(refreshBtn, true, 'Loading...');
+
+      const result = await apiRequest('/api/slots?status=' + encodeURIComponent(filter));
+
+      statusEl.textContent = '';
+      setButtonLoading(refreshBtn, false);
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      const slots = result.data || [];
+      const container = document.getElementById('slots-container');
+
+      if (slots.length === 0) {
+        container.innerHTML = '<div class="panel">No parking slots match this filter.</div>';
+        return;
+      }
+
+      // Group slots by floor area
+      const groups = {};
+      slots.forEach((slot) => {
+        const area = slot.floor_level || 'General Area';
+        if (!groups[area]) groups[area] = [];
+        groups[area].push(slot);
+      });
+
+      container.innerHTML = Object.keys(groups)
+        .map((area) => {
+          const cardsHtml = groups[area]
+            .map((slot) => {
+              let statusClass = 'slot-available';
+              if (slot.status === 'Occupied') statusClass = 'slot-occupied';
+              if (slot.status === 'Maintenance') statusClass = 'slot-maintenance';
+
+              const parkedInfo = slot.status === 'Occupied' && slot.plate_number
+                ? `<p><strong>Plate:</strong> ${escapeHtml(slot.plate_number)}</p>
+                   <p><strong>Since:</strong> ${escapeHtml(formatDateTime(slot.entry_time))}</p>`
+                : '';
+
+              const toggleBtn = slot.status !== 'Occupied'
+                ? `<button type="button" class="btn btn-secondary btn-small" style="margin-top: 10px;"
+                     onclick="toggleMaintenance(this, ${slot.slot_id}, '${slot.status === 'Maintenance' ? 'Available' : 'Maintenance'}')">
+                     ${slot.status === 'Maintenance' ? 'Set Available' : 'Set Maintenance'}
+                   </button>`
+                : '';
+
+              return `
+                <div class="slot-card ${statusClass}">
+                  <h3>Slot ${escapeHtml(slot.slot_code)}</h3>
+                  <p><strong>Status:</strong> ${escapeHtml(slot.status)}</p>
+                  <p><strong>Type:</strong> ${escapeHtml(slot.vehicle_type)}</p>
+                  ${parkedInfo}
+                  ${toggleBtn}
+                </div>
+              `;
+            })
+            .join('');
+
+          return `
+            <section class="panel">
+              <h2 class="panel-title">${escapeHtml(area)}</h2>
+              <div class="slots-grid">${cardsHtml}</div>
+            </section>
+          `;
+        })
+        .join('');
+    }
+
+    // Switch an empty slot between Available and Maintenance
+    async function toggleMaintenance(button, slotId, nextStatus) {
+      clearMessage();
+      setButtonLoading(button, true, 'Updating...');
+
+      const result = await apiRequest('/api/slots/' + slotId, {
+        method: 'PUT',
+        body: JSON.stringify({ status: nextStatus })
+      });
+
+      setButtonLoading(button, false);
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      showMessage('success', `Slot ${result.data.slot_code} is now ${result.data.status}.`);
+      loadSlots();
+    }
+
+    document.getElementById('status-filter').addEventListener('change', loadSlots);
+    document.getElementById('refresh-btn').addEventListener('click', loadSlots);
+
+    loadSlots();
+  </script>
+</body>
+</html>

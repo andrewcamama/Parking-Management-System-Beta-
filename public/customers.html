@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customers &amp; Subscriptions - Parking Management System</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">Parking Management System</div>
+    <div class="nav-links">
+      <a href="index.html" class="nav-link">Dashboard</a>
+      <a href="entry.html" class="nav-link">Entry</a>
+      <a href="slots.html" class="nav-link">Slots</a>
+      <a href="exit.html" class="nav-link">Exit</a>
+      <a href="customers.html" class="nav-link active">Customers</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <h1 class="page-title">Customers &amp; Subscriptions</h1>
+    <p class="page-subtitle">Register customers with a subscription plan and manage their status. <a href="index.html">Back to Dashboard</a></p>
+
+    <div id="message-box" class="message-box" role="alert" aria-live="polite"></div>
+
+    <section class="panel">
+      <h2 class="panel-title">Register Customer &amp; Subscription</h2>
+      <form id="customer-form" novalidate>
+        <div class="form-group">
+          <label for="full-name">Full Name *</label>
+          <input type="text" id="full-name" placeholder="e.g. Ana Reyes" required />
+        </div>
+
+        <div class="form-group">
+          <label for="phone">Phone Number *</label>
+          <input type="text" id="phone" placeholder="e.g. 09171234567" required />
+        </div>
+
+        <div class="form-group">
+          <label for="cust-plate">Plate Number *</label>
+          <input type="text" id="cust-plate" placeholder="e.g. DEF 5678" maxlength="15" required />
+        </div>
+
+        <div class="form-group">
+          <label for="cust-vtype">Vehicle Type *</label>
+          <select id="cust-vtype" required>
+            <option value="Car">Car</option>
+            <option value="Motorcycle">Motorcycle</option>
+            <option value="Van">Van</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="plan-name">Subscription Plan *</label>
+          <select id="plan-name" required>
+            <option value="Monthly">Monthly (PHP 1,500.00)</option>
+            <option value="Quarterly">Quarterly (PHP 4,000.00)</option>
+            <option value="Annual">Annual (PHP 15,000.00)</option>
+          </select>
+        </div>
+
+        <button type="submit" id="cust-submit-btn" class="btn btn-primary">Register Customer &amp; Plan</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Registered Customers</h2>
+      <p id="loading-status" class="loading-text">Loading...</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Phone</th>
+              <th>Plate</th>
+              <th>Type</th>
+              <th>Plan</th>
+              <th>Valid Until</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="customers-body">
+            <tr>
+              <td colspan="8">Loading customers...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+  <script>
+    // Load customer and subscription list
+    async function loadCustomers() {
+      const statusEl = document.getElementById('loading-status');
+      statusEl.textContent = 'Loading...';
+
+      const result = await apiRequest('/api/customers');
+      statusEl.textContent = '';
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      const rows = result.data || [];
+      const tbody = document.getElementById('customers-body');
+
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8">No customers registered yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows
+        .map((c) => {
+          const status = c.status || 'None';
+          let badgeClass = 'badge-none';
+          if (status === 'Active') badgeClass = 'badge-active';
+          if (status === 'Expired') badgeClass = 'badge-expired';
+
+          const endDate = c.end_date ? new Date(c.end_date).toLocaleDateString() : '-';
+
+          const actions = c.subscription_id
+            ? `<button type="button" class="btn btn-primary btn-small" onclick="updatePlan(this, ${c.subscription_id}, 'Renew')">Renew</button>
+               <button type="button" class="btn btn-danger btn-small" onclick="updatePlan(this, ${c.subscription_id}, 'Cancel')">Cancel</button>`
+            : '-';
+
+          return `
+            <tr>
+              <td>${escapeHtml(c.full_name)}</td>
+              <td>${escapeHtml(c.phone)}</td>
+              <td><strong>${escapeHtml(c.plate_number)}</strong></td>
+              <td>${escapeHtml(c.vehicle_type)}</td>
+              <td>${escapeHtml(c.plan_name || 'None')}</td>
+              <td>${escapeHtml(endDate)}</td>
+              <td><span class="badge ${badgeClass}">${escapeHtml(status)}</span></td>
+              <td>${actions}</td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    // Validate and register a new customer + subscription
+    document.getElementById('customer-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearMessage();
+
+      const fullName = document.getElementById('full-name').value.trim();
+      const phone = document.getElementById('phone').value.trim();
+      const plate = document.getElementById('cust-plate').value.trim().toUpperCase();
+      const vehicleType = document.getElementById('cust-vtype').value;
+      const planName = document.getElementById('plan-name').value;
+      const submitBtn = document.getElementById('cust-submit-btn');
+
+      if (!fullName || !phone || !plate) {
+        showMessage('warning', 'Please fill in Full Name, Phone Number, and Plate Number.');
+        return;
+      }
+
+      if (!isValidPlate(plate)) {
+        showMessage('warning', 'Please enter a valid plate number (e.g. DEF 5678).');
+        document.getElementById('cust-plate').focus();
+        return;
+      }
+
+      setButtonLoading(submitBtn, true, 'Saving...');
+
+      const result = await apiRequest('/api/customers', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: fullName,
+          phone: phone,
+          plate_number: plate,
+          vehicle_type: vehicleType,
+          plan_name: planName
+        })
+      });
+
+      setButtonLoading(submitBtn, false);
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      showMessage(
+        'success',
+        `Registered ${result.data.full_name} (${result.data.plate_number}) on the ${result.data.plan_name} plan.`
+      );
+      document.getElementById('customer-form').reset();
+      loadCustomers();
+    });
+
+    // Renew or cancel an existing subscription
+    async function updatePlan(button, subscriptionId, action) {
+      clearMessage();
+      setButtonLoading(button, true, 'Updating...');
+
+      const result = await apiRequest('/api/subscriptions/' + subscriptionId, {
+        method: 'PUT',
+        body: JSON.stringify({ action: action })
+      });
+
+      setButtonLoading(button, false);
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      showMessage('success', `Subscription status updated to ${result.data.status}.`);
+      loadCustomers();
+    }
+
+    loadCustomers();
+  </script>
+</body>
+</html>

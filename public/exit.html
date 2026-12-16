@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vehicle Exit - Parking Management System</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">Parking Management System</div>
+    <div class="nav-links">
+      <a href="index.html" class="nav-link">Dashboard</a>
+      <a href="entry.html" class="nav-link">Entry</a>
+      <a href="slots.html" class="nav-link">Slots</a>
+      <a href="exit.html" class="nav-link active">Exit</a>
+      <a href="customers.html" class="nav-link">Customers</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <h1 class="page-title">Vehicle Exit</h1>
+    <p class="page-subtitle">Calculate parking fee and release the slot. <a href="index.html">Back to Dashboard</a></p>
+
+    <div id="message-box" class="message-box" role="alert" aria-live="polite"></div>
+    <p id="loading-status" class="loading-text">Loading...</p>
+
+    <section class="panel">
+      <h2 class="panel-title">Checkout Vehicle</h2>
+      <form id="exit-form" novalidate>
+        <div class="form-group">
+          <label for="active-select">Currently Parked Vehicles (Quick Select)</label>
+          <select id="active-select">
+            <option value="">Select a parked vehicle or type plate below</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="exit-plate">Plate Number *</label>
+          <input
+            type="text"
+            id="exit-plate"
+            placeholder="e.g. ABC 1234"
+            maxlength="15"
+            required
+          />
+        </div>
+
+        <button type="submit" id="review-exit-btn" class="btn btn-danger">Process Vehicle Exit</button>
+
+        <div id="confirm-box" class="confirm-box">
+          <p id="confirm-text">Are you sure you want to process exit?</p>
+          <div class="confirm-actions">
+            <button type="button" id="confirm-exit-btn" class="btn btn-danger">Confirm Exit</button>
+            <button type="button" id="cancel-exit-btn" class="btn btn-secondary">Cancel</button>
+          </div>
+        </div>
+      </form>
+
+      <div id="receipt-box" class="receipt-box">
+        <h3 class="panel-title">Exit Receipt</h3>
+        <div class="receipt-row"><span>Plate Number</span><strong id="r-plate">-</strong></div>
+        <div class="receipt-row"><span>Slot</span><strong id="r-slot">-</strong></div>
+        <div class="receipt-row"><span>Entry Time</span><strong id="r-entry">-</strong></div>
+        <div class="receipt-row"><span>Exit Time</span><strong id="r-exit">-</strong></div>
+        <div class="receipt-row"><span>Duration</span><strong id="r-hours">-</strong></div>
+        <div class="receipt-row"><span>Amount Due</span><strong id="r-fee">-</strong></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+  <script>
+    let pendingPlate = '';
+
+    // Load currently parked vehicles into quick-select dropdown
+    async function loadActiveVehicles() {
+      const statusEl = document.getElementById('loading-status');
+      statusEl.textContent = 'Loading...';
+
+      const result = await apiRequest('/api/vehicles');
+      statusEl.textContent = '';
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      const vehicles = result.data || [];
+      const select = document.getElementById('active-select');
+      select.innerHTML = '<option value="">Select a parked vehicle or type plate below</option>' +
+        vehicles
+          .map((v) => {
+            const feeText = Number(v.estimated_fee).toFixed(2);
+            return `<option value="${escapeHtml(v.plate_number)}">${escapeHtml(v.plate_number)} (${escapeHtml(v.vehicle_type)} - Slot ${escapeHtml(v.slot_code)} | Est. PHP ${feeText})</option>`;
+          })
+          .join('');
+    }
+
+    // Fill plate number when selecting from currently parked dropdown
+    document.getElementById('active-select').addEventListener('change', (e) => {
+      if (e.target.value) {
+        document.getElementById('exit-plate').value = e.target.value;
+      }
+      document.getElementById('confirm-box').style.display = 'none';
+    });
+
+    // Step 1: Validate plate and ask for confirmation before processing exit
+    document.getElementById('exit-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      clearMessage();
+
+      const plate = document.getElementById('exit-plate').value.trim().toUpperCase();
+      if (!plate) {
+        showMessage('warning', 'Please enter or select a plate number.');
+        document.getElementById('exit-plate').focus();
+        return;
+      }
+
+      if (!isValidPlate(plate)) {
+        showMessage('warning', 'Please enter a valid plate number (e.g. ABC 1234).');
+        document.getElementById('exit-plate').focus();
+        return;
+      }
+
+      pendingPlate = plate;
+      document.getElementById('confirm-text').textContent =
+        `Confirm vehicle exit for ${plate}? This will finalize the parking fee and mark the slot Available.`;
+      document.getElementById('confirm-box').style.display = 'block';
+    });
+
+    // Cancel confirmation
+    document.getElementById('cancel-exit-btn').addEventListener('click', () => {
+      pendingPlate = '';
+      document.getElementById('confirm-box').style.display = 'none';
+    });
+
+    // Step 2: Confirm and call POST /api/exit
+    document.getElementById('confirm-exit-btn').addEventListener('click', async () => {
+      if (!pendingPlate) return;
+
+      const confirmBtn = document.getElementById('confirm-exit-btn');
+      setButtonLoading(confirmBtn, true, 'Processing...');
+
+      const result = await apiRequest('/api/exit', {
+        method: 'POST',
+        body: JSON.stringify({ plate_number: pendingPlate })
+      });
+
+      setButtonLoading(confirmBtn, false);
+      document.getElementById('confirm-box').style.display = 'none';
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      const data = result.data;
+      const subLabel = data.is_subscriber ? ' (Active Subscriber)' : '';
+
+      document.getElementById('r-plate').textContent = data.plate_number;
+      document.getElementById('r-slot').textContent = data.slot_code;
+      document.getElementById('r-entry').textContent = formatDateTime(data.entry_time);
+      document.getElementById('r-exit').textContent = formatDateTime(data.exit_time);
+      document.getElementById('r-hours').textContent = `${data.total_hours} hour(s)`;
+      document.getElementById('r-fee').textContent = `PHP ${Number(data.fee_amount).toFixed(2)}${subLabel}`;
+      document.getElementById('receipt-box').style.display = 'block';
+
+      showMessage('success', `Exit completed for ${data.plate_number}. Slot ${data.slot_code} is now Available.`);
+      document.getElementById('exit-form').reset();
+      pendingPlate = '';
+      loadActiveVehicles();
+    });
+
+    loadActiveVehicles();
+  </script>
+</body>
+</html>

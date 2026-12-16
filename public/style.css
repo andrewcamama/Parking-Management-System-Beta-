@@ -1,0 +1,376 @@
+/* Base layout and readable typography */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #111827;
+  background-color: #f3f4f6;
+}
+
+/* Top navigation bar shared by all pages */
+.navbar {
+  background-color: #1e293b;
+  color: #ffffff;
+  padding: 14px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nav-brand {
+  font-size: 20px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nav-link {
+  color: #e2e8f0;
+  text-decoration: none;
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-weight: bold;
+  font-size: 15px;
+}
+
+.nav-link:hover {
+  background-color: #334155;
+  color: #ffffff;
+}
+
+.nav-link.active {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+/* Main page container */
+.container {
+  max-width: 1000px;
+  margin: 28px auto;
+  padding: 0 20px;
+}
+
+.page-title {
+  font-size: 28px;
+  margin-bottom: 6px;
+  color: #0f172a;
+}
+
+.page-subtitle {
+  font-size: 15px;
+  color: #475569;
+  margin-bottom: 20px;
+}
+
+/* Feedback message box at top of content */
+.message-box {
+  display: none;
+  padding: 14px 18px;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  font-weight: bold;
+  font-size: 16px;
+  border: 2px solid transparent;
+}
+
+.msg-success {
+  background-color: #dcfce7;
+  color: #14532d;
+  border-color: #16a34a;
+}
+
+.msg-warning {
+  background-color: #fef9c3;
+  color: #713f12;
+  border-color: #ca8a04;
+}
+
+.msg-error {
+  background-color: #fee2e2;
+  color: #7f1d1d;
+  border-color: #dc2626;
+}
+
+/* Summary cards grid */
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-bottom: 28px;
+}
+
+.card {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 20px;
+}
+
+.card-label {
+  font-size: 15px;
+  font-weight: bold;
+  color: #475569;
+  margin-bottom: 8px;
+}
+
+.card-value {
+  font-size: 36px;
+  font-weight: bold;
+  color: #0f172a;
+}
+
+/* Shared panel / form / table containers */
+.panel {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 22px;
+  margin-bottom: 24px;
+}
+
+.panel-title {
+  font-size: 20px;
+  margin-bottom: 14px;
+  color: #0f172a;
+}
+
+/* Form elements */
+.form-group {
+  margin-bottom: 16px;
+}
+
+label {
+  display: block;
+  font-weight: bold;
+  margin-bottom: 6px;
+  color: #1e293b;
+}
+
+input,
+select {
+  width: 100%;
+  padding: 11px 12px;
+  font-size: 16px;
+  border: 2px solid #94a3b8;
+  border-radius: 6px;
+  background-color: #ffffff;
+  color: #111827;
+}
+
+input:focus,
+select:focus,
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+  border-color: #2563eb;
+}
+
+.navbar a:focus-visible {
+  outline: 3px solid #facc15;
+  outline-offset: 2px;
+}
+
+.btn {
+  display: inline-block;
+  padding: 12px 20px;
+  font-size: 16px;
+  font-weight: bold;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-small {
+  padding: 7px 12px;
+  font-size: 14px;
+}
+
+.btn-primary {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+.btn-danger {
+  background-color: #dc2626;
+  color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #b91c1c;
+}
+
+.btn-secondary {
+  background-color: #475569;
+  color: #ffffff;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: #334155;
+}
+
+/* Tables */
+.table-wrap {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+}
+
+.data-table th,
+.data-table td {
+  text-align: left;
+  padding: 12px 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.data-table th {
+  background-color: #f8fafc;
+  color: #1e293b;
+  font-weight: bold;
+}
+
+/* Slot monitoring & status badges */
+.slots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 14px;
+}
+
+.slot-card {
+  border-radius: 8px;
+  padding: 16px;
+  border: 2px solid #cbd5e1;
+  background-color: #ffffff;
+}
+
+.slot-available {
+  background-color: #dcfce7;
+  border-color: #16a34a;
+  color: #14532d;
+}
+
+.slot-occupied {
+  background-color: #fee2e2;
+  border-color: #dc2626;
+  color: #7f1d1d;
+}
+
+.slot-maintenance {
+  background-color: #fef9c3;
+  border-color: #ca8a04;
+  color: #713f12;
+}
+
+.badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.badge-active {
+  background-color: #dcfce7;
+  color: #14532d;
+  border: 1px solid #16a34a;
+}
+
+.badge-expired {
+  background-color: #fee2e2;
+  color: #7f1d1d;
+  border: 1px solid #dc2626;
+}
+
+.badge-none {
+  background-color: #e2e8f0;
+  color: #334155;
+  border: 1px solid #94a3b8;
+}
+
+/* Loading, confirmation, and receipt boxes */
+.loading-text {
+  font-size: 16px;
+  font-weight: bold;
+  color: #334155;
+  margin-bottom: 14px;
+}
+
+.confirm-box {
+  display: none;
+  background-color: #fef9c3;
+  border: 2px solid #ca8a04;
+  color: #713f12;
+  border-radius: 8px;
+  padding: 16px;
+  margin-top: 16px;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.receipt-box {
+  display: none;
+  background-color: #f8fafc;
+  border: 2px solid #16a34a;
+  border-radius: 8px;
+  padding: 18px;
+  margin-top: 18px;
+}
+
+.receipt-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.receipt-row:last-child {
+  border-bottom: none;
+  font-size: 20px;
+  font-weight: bold;
+  color: #14532d;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.toolbar .form-group {
+  margin-bottom: 0;
+  min-width: 200px;
+}

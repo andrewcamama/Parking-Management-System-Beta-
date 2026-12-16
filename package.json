@@ -1,0 +1,17 @@
+{
+  "name": "parking-management-system",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node app.js",
+    "dev": "node app.js",
+    "build": "node -e \"console.log('Backend ready')\"",
+    "lint": "node --check app.js db.js"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "mysql2": "^3.27.0"
+  }
+}
