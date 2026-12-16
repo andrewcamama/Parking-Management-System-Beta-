@@ -8,6 +8,36 @@ A simple web-based Parking Management System built with **MySQL**, **Node.js (Ex
 - **MySQL** (v8.0 or higher)
 
 ## Setup Steps
+### Using XAMPP / phpMyAdmin?
+1. Start **MySQL** in the XAMPP Control Panel.
+2. Open `http://localhost/phpmyadmin` > **Import** > choose `parking_system.sql`.
+3. If you see a "Commands out of sync" error, uncheck **"Enable foreign key checks"** on the Import page and import again.
+4. Or run in the terminal: `cmd /c "C:\xampp\mysql\bin\mysql.exe -u root < parking_system.sql"`
+
+> The test `CALL`s below are meant to be run **once** after a fresh import. Re-import the script to reset the data.
+
+## Sample Data (for the demo)
+| Plate | Type | Notes |
+|---|---|---|
+| ABC-1234 | Car | Subscriber (Active), currently parked at A1 |
+| NON-4444 | Car | Walk-in, currently parked at A2 |
+| XYZ-5678 | Motorcycle | Subscriber (Active) |
+| VAN-9012 | Van | Subscription expired |
+
+Rates per hour: Motorcycle 20, Car 40, Van 60 (1-hour minimum, rounded up, free for active subscribers).
+
+## Pages
+Dashboard, Entry, Slots, Exit, Customers (add Subscriptions here if you made that page).
+
+## Troubleshooting
+| Error | Fix |
+|---|---|
+| `Parking database not found` | Import `parking_system.sql` first |
+| `ECONNREFUSED` | Start MySQL |
+| `Access denied for user` | Check `DB_USER` and `DB_PASSWORD` in `.env` |
+| `EADDRINUSE` | Change `PORT` in `.env` |
+
+
 
 1. **Import the database script**
    Open `parking_system.sql` in MySQL Workbench (or run `mysql -u root -p < parking_system.sql`) to create `parking_db`, tables, procedures, functions, triggers, and sample data.
