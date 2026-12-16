@@ -116,6 +116,21 @@ app.post('/api/customers', async (req, res) => {
   }
 });
 
+// Update a customer's name and phone number
+app.put('/api/customers/:customer_id', async (req, res) => {
+  try {
+    const { full_name, phone } = req.body;
+    const [results] = await pool.query('CALL sp_UpdateCustomer(?, ?, ?)', [
+      req.params.customer_id,
+      full_name || '',
+      phone || ''
+    ]);
+    res.json({ success: true, data: results[0][0] });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.sqlMessage || err.message });
+  }
+});
+
 // Renew or cancel an existing subscription
 app.put('/api/subscriptions/:subscription_id', async (req, res) => {
   try {

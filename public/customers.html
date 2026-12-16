@@ -64,6 +64,26 @@
       </form>
     </section>
 
+    <section id="edit-panel" class="panel" style="display: none;">
+      <h2 class="panel-title">Edit Customer Details</h2>
+      <form id="edit-form" novalidate>
+        <input type="hidden" id="edit-customer-id" />
+
+        <div class="form-group">
+          <label for="edit-full-name">Full Name *</label>
+          <input type="text" id="edit-full-name" placeholder="e.g. Ana Reyes" required />
+        </div>
+
+        <div class="form-group">
+          <label for="edit-phone">Phone Number *</label>
+          <input type="text" id="edit-phone" placeholder="e.g. 09171234567" required />
+        </div>
+
+        <button type="submit" id="edit-submit-btn" class="btn btn-primary">Save Changes</button>
+        <button type="button" id="edit-cancel-btn" class="btn btn-secondary">Cancel</button>
+      </form>
+    </section>
+
     <section class="panel">
       <h2 class="panel-title">Registered Customers</h2>
       <p id="loading-status" class="loading-text">Loading...</p>
@@ -93,6 +113,8 @@
 
   <script src="script.js"></script>
   <script>
+    let customersList = [];
+
     // Load customer and subscription list
     async function loadCustomers() {
       const statusEl = document.getElementById('loading-status');
@@ -107,6 +129,7 @@
       }
 
       const rows = result.data || [];
+      customersList = rows;
       const tbody = document.getElementById('customers-body');
 
       if (rows.length === 0) {
@@ -123,10 +146,12 @@
 
           const endDate = c.end_date ? new Date(c.end_date).toLocaleDateString() : '-';
 
-          const actions = c.subscription_id
+          const subButtons = c.subscription_id
             ? `<button type="button" class="btn btn-primary btn-small" onclick="updatePlan(this, ${c.subscription_id}, 'Renew')">Renew</button>
                <button type="button" class="btn btn-danger btn-small" onclick="updatePlan(this, ${c.subscription_id}, 'Cancel')">Cancel</button>`
-            : '-';
+            : '';
+
+          const actions = `<button type="button" class="btn btn-secondary btn-small" onclick="openEditForm(${c.customer_id})">Edit</button> ${subButtons}`;
 
           return `
             <tr>
@@ -215,6 +240,59 @@
       showMessage('success', `Subscription status updated to ${result.data.status}.`);
       loadCustomers();
     }
+
+    // Open the small edit form filled with the selected customer's name and phone
+    function openEditForm(customerId) {
+      const found = customersList.find((c) => c.customer_id === customerId);
+      if (!found) return;
+
+      clearMessage();
+      document.getElementById('edit-customer-id').value = found.customer_id;
+      document.getElementById('edit-full-name').value = found.full_name;
+      document.getElementById('edit-phone').value = found.phone;
+      document.getElementById('edit-panel').style.display = 'block';
+      document.getElementById('edit-full-name').focus();
+    }
+
+    // Hide the edit form
+    document.getElementById('edit-cancel-btn').addEventListener('click', () => {
+      document.getElementById('edit-panel').style.display = 'none';
+      document.getElementById('edit-form').reset();
+    });
+
+    // Save updated customer name and phone
+    document.getElementById('edit-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearMessage();
+
+      const customerId = document.getElementById('edit-customer-id').value;
+      const fullName = document.getElementById('edit-full-name').value.trim();
+      const phone = document.getElementById('edit-phone').value.trim();
+      const submitBtn = document.getElementById('edit-submit-btn');
+
+      if (!fullName || !phone) {
+        showMessage('warning', 'Please enter both Full Name and Phone Number.');
+        return;
+      }
+
+      setButtonLoading(submitBtn, true, 'Saving...');
+
+      const result = await apiRequest('/api/customers/' + customerId, {
+        method: 'PUT',
+        body: JSON.stringify({ full_name: fullName, phone: phone })
+      });
+
+      setButtonLoading(submitBtn, false);
+
+      if (!result.success) {
+        showMessage('error', result.message);
+        return;
+      }
+
+      document.getElementById('edit-panel').style.display = 'none';
+      showMessage('success', `Updated customer ${result.data.full_name} (${result.data.phone}).`);
+      loadCustomers();
+    });
 
     loadCustomers();
   </script>

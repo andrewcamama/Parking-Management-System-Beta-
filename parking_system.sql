@@ -60,6 +60,18 @@ CREATE TABLE activity_logs (
     logged_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE rates (
+    rate_id INT AUTO_INCREMENT PRIMARY KEY,
+    vehicle_type ENUM('Car', 'Motorcycle', 'Van') NOT NULL UNIQUE,
+    rate_per_hour DECIMAL(10, 2) NOT NULL
+);
+
+-- Seed hourly parking rates before functions so fn_CalculateParkingFee can read them
+INSERT INTO rates (vehicle_type, rate_per_hour) VALUES
+('Motorcycle', 20.00),
+('Car', 40.00),
+('Van', 60.00);
+
 -- ------------------------------------------------------------
 -- 2. FUNCTIONS (Subscription status & fee calculation)
 -- ------------------------------------------------------------
@@ -100,8 +112,7 @@ BEGIN
     RETURN 'Expired';
 END //
 
--- Calculates parking fee based on vehicle type, duration, and subscription
--- Rates: Motorcycle = 20/hr, Car = 40/hr, Van = 60/hr (minimum 1 hour; free for subscribers)
+-- Calculates parking fee using rate_per_hour from rates table (defaults to 40.00)
 CREATE FUNCTION fn_CalculateParkingFee(
     p_vehicle_type VARCHAR(20),
     p_entry_time DATETIME,
@@ -110,10 +121,11 @@ CREATE FUNCTION fn_CalculateParkingFee(
 )
 RETURNS DECIMAL(10, 2)
 DETERMINISTIC
-NO SQL
+READS SQL DATA
 BEGIN
     DECLARE v_hours INT;
-    DECLARE v_rate DECIMAL(10, 2);
+    DECLARE v_rate DECIMAL(10, 2) DEFAULT 40.00;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_rate = 40.00;
 
     IF p_is_subscriber = 1 THEN
         RETURN 0.00;
@@ -121,13 +133,12 @@ BEGIN
 
     SET v_hours = GREATEST(1, CEIL(TIMESTAMPDIFF(MINUTE, p_entry_time, p_exit_time) / 60));
 
-    CASE p_vehicle_type
-        WHEN 'Motorcycle' THEN SET v_rate = 20.00;
-        WHEN 'Van' THEN SET v_rate = 60.00;
-        ELSE SET v_rate = 40.00;
-    END CASE;
+    SELECT rate_per_hour INTO v_rate
+    FROM rates
+    WHERE vehicle_type = p_vehicle_type
+    LIMIT 1;
 
-    RETURN v_hours * v_rate;
+    RETURN v_hours * IFNULL(v_rate, 40.00);
 END //
 
 -- ------------------------------------------------------------
@@ -605,6 +616,44 @@ BEGIN
     END IF;
 
     SELECT * FROM subscriptions WHERE subscription_id = p_subscription_id;
+END //
+
+-- 4.11 Update a Customer's name and phone number
+CREATE PROCEDURE sp_UpdateCustomer(
+    IN p_customer_id INT,
+    IN p_full_name VARCHAR(100),
+    IN p_phone VARCHAR(20)
+)
+BEGIN
+    DECLARE v_exists INT DEFAULT 0;
+
+    IF p_customer_id IS NULL OR p_customer_id <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Valid customer ID is required.';
+    END IF;
+
+    IF TRIM(IFNULL(p_full_name, '')) = '' OR TRIM(IFNULL(p_phone, '')) = '' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Full name and phone number are required.';
+    END IF;
+
+    SELECT COUNT(*) INTO v_exists
+    FROM customers
+    WHERE customer_id = p_customer_id;
+
+    IF v_exists = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Customer not found.';
+    END IF;
+
+    UPDATE customers
+    SET full_name = TRIM(p_full_name),
+        phone = TRIM(p_phone)
+    WHERE customer_id = p_customer_id;
+
+    INSERT INTO activity_logs (action_type, description)
+    VALUES ('CUSTOMER', CONCAT('Updated customer ID ', p_customer_id, ' (', TRIM(p_full_name), ')'));
+
+    SELECT customer_id, full_name, phone, plate_number, vehicle_type, created_at
+    FROM customers
+    WHERE customer_id = p_customer_id;
 END //
 
 DELIMITER ;
