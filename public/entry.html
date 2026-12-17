@@ -56,6 +56,13 @@
         </div>
 
         <div class="form-group">
+          <label for="area-select">Parking Area (Optional)</label>
+          <select id="area-select">
+            <option value="">Any area</option>
+          </select>
+        </div>
+
+        <div class="form-group">
           <label for="slot-select">Parking Slot (Optional)</label>
           <select id="slot-select">
             <option value="">Auto-assign first available slot</option>
@@ -70,14 +77,34 @@
   <script src="script.js"></script>
   <script>
     let customersList = [];
+    let availableSlots = [];
 
-    // Load registered customers and available slots into dropdowns
+    // Populate available slot options based on selected area and vehicle type
+    function renderSlotOptions() {
+      const selectedArea = document.getElementById('area-select').value;
+      const selectedType = document.getElementById('vehicle-type').value;
+      const slotSelect = document.getElementById('slot-select');
+
+      const filtered = availableSlots.filter((s) => {
+        const matchArea = !selectedArea || String(s.area_id) === selectedArea;
+        const matchType = !selectedType || s.vehicle_type === selectedType;
+        return matchArea && matchType;
+      });
+
+      slotSelect.innerHTML = '<option value="">Auto-assign first available slot</option>' +
+        filtered
+          .map((s) => `<option value="${s.slot_id}">${escapeHtml(s.slot_code)} (${escapeHtml(s.vehicle_type)} - ${escapeHtml(s.area_name)})</option>`)
+          .join('');
+    }
+
+    // Load registered customers, parking areas with available counts, and available slots
     async function loadEntryOptions() {
       const statusEl = document.getElementById('loading-status');
       statusEl.textContent = 'Loading...';
 
-      const [custRes, slotRes] = await Promise.all([
+      const [custRes, areaRes, slotRes] = await Promise.all([
         apiRequest('/api/customers'),
+        apiRequest('/api/areas/summary'),
         apiRequest('/api/slots?status=Available')
       ]);
 
@@ -95,17 +122,26 @@
             .join('');
       }
 
-      if (slotRes.success) {
-        const slots = slotRes.data || [];
-        const slotSelect = document.getElementById('slot-select');
-        slotSelect.innerHTML = '<option value="">Auto-assign first available slot</option>' +
-          slots
-            .map((s) => `<option value="${s.slot_id}">${escapeHtml(s.slot_code)} (${escapeHtml(s.vehicle_type)} - ${escapeHtml(s.floor_level)})</option>`)
+      if (areaRes.success) {
+        const areas = areaRes.data || [];
+        const areaSelect = document.getElementById('area-select');
+        areaSelect.innerHTML = '<option value="">Any area</option>' +
+          areas
+            .map((a) => `<option value="${a.area_id}">${escapeHtml(a.area_name)} (${a.available_slots} available: Car ${a.available_car}, Moto ${a.available_motorcycle}, Van ${a.available_van})</option>`)
             .join('');
+      }
+
+      if (slotRes.success) {
+        availableSlots = slotRes.data || [];
+        renderSlotOptions();
       } else {
         showMessage('error', slotRes.message);
       }
     }
+
+    // Update available slots dropdown when area or vehicle type changes
+    document.getElementById('area-select').addEventListener('change', renderSlotOptions);
+    document.getElementById('vehicle-type').addEventListener('change', renderSlotOptions);
 
     // Auto-fill plate and vehicle type when selecting a registered customer
     document.getElementById('customer-select').addEventListener('change', (e) => {
@@ -114,6 +150,7 @@
       if (found) {
         document.getElementById('plate-number').value = found.plate_number;
         document.getElementById('vehicle-type').value = found.vehicle_type;
+        renderSlotOptions();
       }
     });
 
@@ -124,6 +161,7 @@
 
       const plate = document.getElementById('plate-number').value.trim().toUpperCase();
       const vehicleType = document.getElementById('vehicle-type').value;
+      const areaId = document.getElementById('area-select').value;
       const slotId = document.getElementById('slot-select').value;
       const submitBtn = document.getElementById('entry-submit-btn');
 
@@ -146,7 +184,8 @@
         body: JSON.stringify({
           plate_number: plate,
           vehicle_type: vehicleType,
-          slot_id: slotId ? Number(slotId) : null
+          slot_id: slotId ? Number(slotId) : null,
+          area_id: areaId ? Number(areaId) : null
         })
       });
 
@@ -161,7 +200,7 @@
       const subText = ticket.is_subscriber ? ' (Active Subscriber - Free Parking)' : '';
       showMessage(
         'success',
-        `Vehicle ${ticket.plate_number} parked at Slot ${ticket.slot_code} (${ticket.floor_level})${subText}.`
+        `Vehicle ${ticket.plate_number} parked at Slot ${ticket.slot_code} (${ticket.area_name} - ${ticket.floor_level})${subText}.`
       );
 
       document.getElementById('entry-form').reset();

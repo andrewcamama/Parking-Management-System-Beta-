@@ -59,11 +59,14 @@
 
       <div id="receipt-box" class="receipt-box">
         <h3 class="panel-title">Exit Receipt</h3>
+        <div class="receipt-row"><span>Reference No.</span><strong id="r-ref">-</strong></div>
         <div class="receipt-row"><span>Plate Number</span><strong id="r-plate">-</strong></div>
         <div class="receipt-row"><span>Slot</span><strong id="r-slot">-</strong></div>
         <div class="receipt-row"><span>Entry Time</span><strong id="r-entry">-</strong></div>
         <div class="receipt-row"><span>Exit Time</span><strong id="r-exit">-</strong></div>
         <div class="receipt-row"><span>Duration</span><strong id="r-hours">-</strong></div>
+        <div class="receipt-row"><span>Parking Type</span><strong id="r-type">-</strong></div>
+        <div id="r-penalty-row" class="receipt-row" style="display: none;"><span>Penalty</span><strong id="r-penalty">-</strong></div>
         <div class="receipt-row"><span>Amount Due</span><strong id="r-fee">-</strong></div>
       </div>
     </section>
@@ -157,12 +160,24 @@
 
       const data = result.data;
       const subLabel = data.is_subscriber ? ' (Active Subscriber)' : '';
+      const penaltyVal = Number(data.penalty_amount || 0);
 
+      document.getElementById('r-ref').textContent = data.reference_no || '-';
       document.getElementById('r-plate').textContent = data.plate_number;
-      document.getElementById('r-slot').textContent = data.slot_code;
+      document.getElementById('r-slot').textContent = data.area_name ? `${data.slot_code} (${data.area_name})` : data.slot_code;
       document.getElementById('r-entry').textContent = formatDateTime(data.entry_time);
       document.getElementById('r-exit').textContent = formatDateTime(data.exit_time);
       document.getElementById('r-hours').textContent = `${data.total_hours} hour(s)`;
+      document.getElementById('r-type').textContent = data.parking_type || 'Hourly';
+
+      const penaltyRow = document.getElementById('r-penalty-row');
+      if (penaltyVal > 0) {
+        document.getElementById('r-penalty').textContent = `PHP ${penaltyVal.toFixed(2)}`;
+        penaltyRow.style.display = 'flex';
+      } else {
+        penaltyRow.style.display = 'none';
+      }
+
       document.getElementById('r-fee').textContent = `PHP ${Number(data.fee_amount).toFixed(2)}${subLabel}`;
       document.getElementById('receipt-box').style.display = 'block';
 

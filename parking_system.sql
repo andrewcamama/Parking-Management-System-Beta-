@@ -1,10 +1,11 @@
 -- ============================================================
 -- PARKING MANAGEMENT SYSTEM (MySQL Database Script)
 -- ============================================================
+
 DROP DATABASE IF EXISTS parking_db;
 CREATE DATABASE parking_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE parking_db;
-SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
+SET NAMES utf8mb4;
 
 -- ------------------------------------------------------------
 -- 1. TABLES
@@ -30,16 +31,24 @@ CREATE TABLE subscriptions (
     FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE CASCADE
 );
 
+CREATE TABLE parking_areas (
+    area_id INT AUTO_INCREMENT PRIMARY KEY,
+    area_name VARCHAR(50) NOT NULL UNIQUE
+);
+
 CREATE TABLE parking_slots (
     slot_id INT AUTO_INCREMENT PRIMARY KEY,
     slot_code VARCHAR(10) NOT NULL UNIQUE,
     vehicle_type ENUM('Car', 'Motorcycle', 'Van') NOT NULL DEFAULT 'Car',
+    area_id INT NOT NULL,
     floor_level VARCHAR(20) NOT NULL DEFAULT 'Floor 1',
-    status ENUM('Available', 'Occupied', 'Maintenance') NOT NULL DEFAULT 'Available'
+    status ENUM('Available', 'Occupied', 'Maintenance') NOT NULL DEFAULT 'Available',
+    FOREIGN KEY (area_id) REFERENCES parking_areas(area_id)
 );
 
 CREATE TABLE parking_tickets (
     ticket_id INT AUTO_INCREMENT PRIMARY KEY,
+    reference_no VARCHAR(12) NULL UNIQUE,
     plate_number VARCHAR(20) NOT NULL,
     vehicle_type ENUM('Car', 'Motorcycle', 'Van') NOT NULL,
     slot_id INT NOT NULL,
@@ -47,6 +56,8 @@ CREATE TABLE parking_tickets (
     entry_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     exit_time DATETIME NULL,
     total_hours INT NULL,
+    parking_type ENUM('Hourly', 'Whole Day', 'Overnight') NULL,
+    penalty_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
     fee_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
     ticket_status ENUM('Parked', 'Completed') NOT NULL DEFAULT 'Parked',
     FOREIGN KEY (slot_id) REFERENCES parking_slots(slot_id),
@@ -63,17 +74,14 @@ CREATE TABLE activity_logs (
 CREATE TABLE rates (
     rate_id INT AUTO_INCREMENT PRIMARY KEY,
     vehicle_type ENUM('Car', 'Motorcycle', 'Van') NOT NULL UNIQUE,
-    rate_per_hour DECIMAL(10, 2) NOT NULL
+    rate_per_hour DECIMAL(10, 2) NOT NULL,
+    whole_day_rate DECIMAL(10, 2) NOT NULL,
+    overnight_rate DECIMAL(10, 2) NOT NULL,
+    penalty_amount DECIMAL(10, 2) NOT NULL
 );
 
--- Seed hourly parking rates before functions so fn_CalculateParkingFee can read them
-INSERT INTO rates (vehicle_type, rate_per_hour) VALUES
-('Motorcycle', 20.00),
-('Car', 40.00),
-('Van', 60.00);
-
 -- ------------------------------------------------------------
--- 2. FUNCTIONS (Subscription status & fee calculation)
+-- 2. FUNCTIONS (Subscription status, parking type, penalty & fee)
 -- ------------------------------------------------------------
 
 DELIMITER //
@@ -112,7 +120,67 @@ BEGIN
     RETURN 'Expired';
 END //
 
--- Calculates parking fee using rate_per_hour from rates table (defaults to 40.00)
+-- Determines parking type ('Hourly', 'Whole Day', or 'Overnight')
+CREATE FUNCTION fn_GetParkingType(
+    p_entry_time DATETIME,
+    p_exit_time DATETIME
+)
+RETURNS VARCHAR(20)
+DETERMINISTIC
+NO SQL
+BEGIN
+    -- Threshold in hours for whole-day parking (easy to adjust)
+    DECLARE c_whole_day_hours INT DEFAULT 12;
+    DECLARE v_minutes INT;
+    DECLARE v_crosses_midnight TINYINT;
+
+    SET v_minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, p_entry_time, p_exit_time));
+    SET v_crosses_midnight = IF(DATE(p_exit_time) > DATE(p_entry_time), 1, 0);
+
+    IF v_crosses_midnight = 1 THEN
+        RETURN 'Overnight';
+    END IF;
+
+    IF v_minutes >= (c_whole_day_hours * 60) THEN
+        RETURN 'Whole Day';
+    END IF;
+
+    RETURN 'Hourly';
+END //
+
+-- Returns overnight penalty when a 12+ hour stay crosses midnight
+CREATE FUNCTION fn_GetPenalty(
+    p_vehicle_type VARCHAR(20),
+    p_entry_time DATETIME,
+    p_exit_time DATETIME
+)
+RETURNS DECIMAL(10, 2)
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    -- Threshold in hours before midnight crossing triggers a penalty
+    DECLARE c_whole_day_hours INT DEFAULT 12;
+    DECLARE v_minutes INT;
+    DECLARE v_crosses_midnight TINYINT;
+    DECLARE v_penalty DECIMAL(10, 2) DEFAULT 0.00;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_penalty = 0.00;
+
+    SET v_minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, p_entry_time, p_exit_time));
+    SET v_crosses_midnight = IF(DATE(p_exit_time) > DATE(p_entry_time), 1, 0);
+
+    IF v_minutes >= (c_whole_day_hours * 60) AND v_crosses_midnight = 1 THEN
+        SELECT penalty_amount INTO v_penalty
+        FROM rates
+        WHERE vehicle_type = p_vehicle_type
+        LIMIT 1;
+
+        RETURN IFNULL(v_penalty, 0.00);
+    END IF;
+
+    RETURN 0.00;
+END //
+
+-- Calculates total parking fee using fn_GetParkingType, fn_GetPenalty, and rates table
 CREATE FUNCTION fn_CalculateParkingFee(
     p_vehicle_type VARCHAR(20),
     p_entry_time DATETIME,
@@ -124,21 +192,36 @@ DETERMINISTIC
 READS SQL DATA
 BEGIN
     DECLARE v_hours INT;
-    DECLARE v_rate DECIMAL(10, 2) DEFAULT 40.00;
-    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_rate = 40.00;
+    DECLARE v_parking_type VARCHAR(20);
+    DECLARE v_penalty DECIMAL(10, 2) DEFAULT 0.00;
+    DECLARE v_hourly DECIMAL(10, 2) DEFAULT 40.00;
+    DECLARE v_whole_day DECIMAL(10, 2) DEFAULT 300.00;
+    DECLARE v_overnight DECIMAL(10, 2) DEFAULT 400.00;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_hourly = 40.00;
 
     IF p_is_subscriber = 1 THEN
         RETURN 0.00;
     END IF;
 
-    SET v_hours = GREATEST(1, CEIL(TIMESTAMPDIFF(MINUTE, p_entry_time, p_exit_time) / 60));
+    SET v_parking_type = fn_GetParkingType(p_entry_time, p_exit_time);
+    SET v_penalty = fn_GetPenalty(p_vehicle_type, p_entry_time, p_exit_time);
 
-    SELECT rate_per_hour INTO v_rate
+    SELECT rate_per_hour, whole_day_rate, overnight_rate
+    INTO v_hourly, v_whole_day, v_overnight
     FROM rates
     WHERE vehicle_type = p_vehicle_type
     LIMIT 1;
 
-    RETURN v_hours * IFNULL(v_rate, 40.00);
+    IF v_parking_type = 'Whole Day' THEN
+        RETURN IFNULL(v_whole_day, 300.00);
+    END IF;
+
+    IF v_parking_type = 'Overnight' THEN
+        RETURN IFNULL(v_overnight, 400.00) + v_penalty;
+    END IF;
+
+    SET v_hours = GREATEST(1, CEIL(TIMESTAMPDIFF(MINUTE, p_entry_time, p_exit_time) / 60));
+    RETURN v_hours * IFNULL(v_hourly, 40.00);
 END //
 
 -- ------------------------------------------------------------
@@ -213,33 +296,53 @@ BEGIN
     LIMIT 10;
 END //
 
--- 4.2 Assign or validate a parking slot for a vehicle type
+-- 4.2 Assign or validate a parking slot (optionally restricted to an area)
 CREATE PROCEDURE sp_AssignParkingSlot(
     IN p_vehicle_type VARCHAR(20),
     IN p_slot_id INT,
+    IN p_area_id INT,
     OUT o_slot_id INT
 )
 BEGIN
     DECLARE v_slot_status VARCHAR(20) DEFAULT NULL;
     DECLARE v_slot_vtype VARCHAR(20) DEFAULT NULL;
+    DECLARE v_slot_area INT DEFAULT NULL;
 
     SET o_slot_id = NULL;
 
     IF p_slot_id IS NULL OR p_slot_id = 0 THEN
-        SET o_slot_id = (
-            SELECT slot_id
-            FROM parking_slots
-            WHERE status = 'Available' AND vehicle_type = p_vehicle_type
-            ORDER BY slot_id
-            LIMIT 1
-        );
+        IF p_area_id IS NULL OR p_area_id = 0 THEN
+            SET o_slot_id = (
+                SELECT slot_id
+                FROM parking_slots
+                WHERE status = 'Available' AND vehicle_type = p_vehicle_type
+                ORDER BY slot_id
+                LIMIT 1
+            );
 
-        IF o_slot_id IS NULL THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No available slots for this vehicle type.';
+            IF o_slot_id IS NULL THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No available slots for this vehicle type.';
+            END IF;
+        ELSE
+            SET o_slot_id = (
+                SELECT slot_id
+                FROM parking_slots
+                WHERE status = 'Available'
+                  AND vehicle_type = p_vehicle_type
+                  AND area_id = p_area_id
+                ORDER BY slot_id
+                LIMIT 1
+            );
+
+            IF o_slot_id IS NULL THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No available slots for this vehicle type in the selected area.';
+            END IF;
         END IF;
     ELSE
-        SET v_slot_status = (SELECT status FROM parking_slots WHERE slot_id = p_slot_id);
-        SET v_slot_vtype = (SELECT vehicle_type FROM parking_slots WHERE slot_id = p_slot_id);
+        SELECT status, vehicle_type, area_id
+        INTO v_slot_status, v_slot_vtype, v_slot_area
+        FROM parking_slots
+        WHERE slot_id = p_slot_id;
 
         IF v_slot_status IS NULL THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not exist.';
@@ -253,15 +356,20 @@ BEGIN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not match the vehicle type.';
         END IF;
 
+        IF p_area_id IS NOT NULL AND p_area_id > 0 AND v_slot_area <> p_area_id THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not belong to the selected area.';
+        END IF;
+
         SET o_slot_id = p_slot_id;
     END IF;
 END //
 
--- 4.3 Vehicle Entry (pass p_slot_id = NULL or 0 to auto-assign first available slot)
+-- 4.3 Vehicle Entry (p_slot_id NULL = auto-assign; p_area_id NULL = any area)
 CREATE PROCEDURE sp_RegisterVehicleEntry(
     IN p_plate VARCHAR(20),
     IN p_vehicle_type VARCHAR(20),
-    IN p_slot_id INT
+    IN p_slot_id INT,
+    IN p_area_id INT
 )
 BEGIN
     DECLARE v_plate VARCHAR(20);
@@ -289,7 +397,7 @@ BEGIN
     END IF;
 
     -- Auto-pick or validate the parking slot
-    CALL sp_AssignParkingSlot(p_vehicle_type, p_slot_id, v_slot_id);
+    CALL sp_AssignParkingSlot(p_vehicle_type, p_slot_id, p_area_id, v_slot_id);
 
     -- Link customer if plate belongs to a registered customer
     SET v_customer_id = (
@@ -309,10 +417,12 @@ BEGIN
         t.vehicle_type,
         s.slot_code,
         s.floor_level,
+        a.area_name,
         t.entry_time,
         IF(fn_CheckSubscriptionStatus(t.plate_number) = 'Active', 1, 0) AS is_subscriber
     FROM parking_tickets t
     INNER JOIN parking_slots s ON t.slot_id = s.slot_id
+    INNER JOIN parking_areas a ON s.area_id = a.area_id
     WHERE t.ticket_id = LAST_INSERT_ID();
 END //
 
@@ -323,6 +433,8 @@ BEGIN
         s.slot_id,
         s.slot_code,
         s.vehicle_type,
+        s.area_id,
+        a.area_name,
         s.floor_level,
         s.status,
         t.ticket_id,
@@ -330,13 +442,31 @@ BEGIN
         t.entry_time,
         IF(fn_CheckSubscriptionStatus(t.plate_number) = 'Active', 1, 0) AS is_subscriber
     FROM parking_slots s
+    INNER JOIN parking_areas a ON s.area_id = a.area_id
     LEFT JOIN parking_tickets t
         ON s.slot_id = t.slot_id AND t.ticket_status = 'Parked'
     WHERE p_status IS NULL OR p_status = '' OR p_status = 'ALL' OR s.status = p_status
-    ORDER BY s.slot_code;
+    ORDER BY a.area_id, s.slot_code;
 END //
 
--- 4.5 Update Slot Status (toggle between Available and Maintenance)
+-- 4.5 Area Summary (total, available, and available per vehicle type)
+CREATE PROCEDURE sp_get_area_summary()
+BEGIN
+    SELECT
+        a.area_id,
+        a.area_name,
+        COUNT(s.slot_id) AS total_slots,
+        IFNULL(SUM(CASE WHEN s.status = 'Available' THEN 1 ELSE 0 END), 0) AS available_slots,
+        IFNULL(SUM(CASE WHEN s.status = 'Available' AND s.vehicle_type = 'Car' THEN 1 ELSE 0 END), 0) AS available_car,
+        IFNULL(SUM(CASE WHEN s.status = 'Available' AND s.vehicle_type = 'Motorcycle' THEN 1 ELSE 0 END), 0) AS available_motorcycle,
+        IFNULL(SUM(CASE WHEN s.status = 'Available' AND s.vehicle_type = 'Van' THEN 1 ELSE 0 END), 0) AS available_van
+    FROM parking_areas a
+    LEFT JOIN parking_slots s ON a.area_id = s.area_id
+    GROUP BY a.area_id, a.area_name
+    ORDER BY a.area_id;
+END //
+
+-- 4.6 Update Slot Status (toggle between Available and Maintenance)
 CREATE PROCEDURE sp_update_slot_status(
     IN p_slot_id INT,
     IN p_status VARCHAR(20)
@@ -368,7 +498,7 @@ BEGIN
     SELECT * FROM parking_slots WHERE slot_id = p_slot_id;
 END //
 
--- 4.6 List currently parked vehicles with live estimated fee (for Vehicle Exit page)
+-- 4.7 List currently parked vehicles with live estimated fee (for Vehicle Exit page)
 CREATE PROCEDURE sp_get_active_tickets()
 BEGIN
     SELECT
@@ -377,6 +507,7 @@ BEGIN
         t.vehicle_type,
         s.slot_code,
         s.floor_level,
+        a.area_name,
         t.entry_time,
         GREATEST(1, CEIL(TIMESTAMPDIFF(MINUTE, t.entry_time, NOW()) / 60)) AS estimated_hours,
         IF(fn_CheckSubscriptionStatus(t.plate_number) = 'Active', 1, 0) AS is_subscriber,
@@ -388,11 +519,12 @@ BEGIN
         ) AS estimated_fee
     FROM parking_tickets t
     INNER JOIN parking_slots s ON t.slot_id = s.slot_id
+    INNER JOIN parking_areas a ON s.area_id = a.area_id
     WHERE t.ticket_status = 'Parked'
     ORDER BY t.entry_time DESC;
 END //
 
--- 4.7 Vehicle Exit (compute fee, complete ticket, trigger frees slot)
+-- 4.8 Vehicle Exit (compute parking type, penalty, fee, unique reference_no, complete ticket)
 CREATE PROCEDURE sp_ProcessVehicleExit(IN p_plate VARCHAR(20))
 BEGIN
     DECLARE v_plate VARCHAR(20);
@@ -402,7 +534,13 @@ BEGIN
     DECLARE v_exit_time DATETIME;
     DECLARE v_is_sub TINYINT;
     DECLARE v_hours INT;
+    DECLARE v_parking_type VARCHAR(20);
+    DECLARE v_penalty DECIMAL(10, 2);
     DECLARE v_fee DECIMAL(10, 2);
+    DECLARE v_chars VARCHAR(36) DEFAULT 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    DECLARE v_ref VARCHAR(12);
+    DECLARE v_ref_exists INT DEFAULT 1;
+    DECLARE v_i INT;
 
     SET v_plate = UPPER(TRIM(p_plate));
 
@@ -429,32 +567,56 @@ BEGIN
     SET v_exit_time = NOW();
     SET v_is_sub = IF(fn_CheckSubscriptionStatus(v_plate) = 'Active', 1, 0);
     SET v_hours = GREATEST(1, CEIL(TIMESTAMPDIFF(MINUTE, v_entry_time, v_exit_time) / 60));
+    SET v_parking_type = fn_GetParkingType(v_entry_time, v_exit_time);
+    SET v_penalty = IF(v_is_sub = 1, 0.00, fn_GetPenalty(v_vehicle_type, v_entry_time, v_exit_time));
     SET v_fee = fn_CalculateParkingFee(v_vehicle_type, v_entry_time, v_exit_time, v_is_sub);
+
+    -- Generate a unique 12-character uppercase alphanumeric reference number
+    REPEAT
+        SET v_ref = '';
+        SET v_i = 1;
+        WHILE v_i <= 12 DO
+            SET v_ref = CONCAT(v_ref, SUBSTRING(v_chars, FLOOR(1 + RAND() * 36), 1));
+            SET v_i = v_i + 1;
+        END WHILE;
+
+        SELECT COUNT(*) INTO v_ref_exists
+        FROM parking_tickets
+        WHERE reference_no = v_ref;
+    UNTIL v_ref_exists = 0 END REPEAT;
 
     UPDATE parking_tickets
     SET exit_time = v_exit_time,
         total_hours = v_hours,
+        parking_type = v_parking_type,
+        penalty_amount = v_penalty,
         fee_amount = v_fee,
+        reference_no = v_ref,
         ticket_status = 'Completed'
     WHERE ticket_id = v_ticket_id;
 
     -- Return exit receipt
     SELECT
         t.ticket_id,
+        t.reference_no,
         t.plate_number,
         t.vehicle_type,
         s.slot_code,
+        a.area_name,
         t.entry_time,
         t.exit_time,
         t.total_hours,
+        t.parking_type,
+        t.penalty_amount,
         t.fee_amount,
         v_is_sub AS is_subscriber
     FROM parking_tickets t
     INNER JOIN parking_slots s ON t.slot_id = s.slot_id
+    INNER JOIN parking_areas a ON s.area_id = a.area_id
     WHERE t.ticket_id = v_ticket_id;
 END //
 
--- 4.8 List Customers and their latest Subscription (status computed from dates)
+-- 4.9 List Customers and their latest Subscription (status computed from dates)
 CREATE PROCEDURE sp_get_customers()
 BEGIN
     SELECT
@@ -479,7 +641,7 @@ BEGIN
     ORDER BY c.customer_id DESC;
 END //
 
--- 4.9 Register a Customer + Subscription (rejects overlapping active subscriptions)
+-- 4.10 Register a Customer + Subscription (rejects overlapping active subscriptions)
 CREATE PROCEDURE sp_RegisterSubscription(
     IN p_full_name VARCHAR(100),
     IN p_phone VARCHAR(20),
@@ -570,7 +732,7 @@ BEGIN
     WHERE c.customer_id = v_customer_id;
 END //
 
--- 4.10 Renew or Cancel a Subscription
+-- 4.11 Renew or Cancel a Subscription
 CREATE PROCEDURE sp_update_subscription_status(
     IN p_subscription_id INT,
     IN p_action VARCHAR(20)
@@ -618,7 +780,7 @@ BEGIN
     SELECT * FROM subscriptions WHERE subscription_id = p_subscription_id;
 END //
 
--- 4.11 Update a Customer's name and phone number
+-- 4.12 Update a Customer's name and phone number
 CREATE PROCEDURE sp_UpdateCustomer(
     IN p_customer_id INT,
     IN p_full_name VARCHAR(100),
@@ -662,17 +824,27 @@ DELIMITER ;
 -- 5. SAMPLE DATA
 -- ------------------------------------------------------------
 
-INSERT INTO parking_slots (slot_code, vehicle_type, floor_level, status) VALUES
-('A1', 'Car', 'Floor 1', 'Available'),
-('A2', 'Car', 'Floor 1', 'Available'),
-('A3', 'Car', 'Floor 1', 'Available'),
-('A4', 'Car', 'Floor 1', 'Available'),
-('A5', 'Car', 'Floor 1', 'Maintenance'),
-('M1', 'Motorcycle', 'Floor 1', 'Available'),
-('M2', 'Motorcycle', 'Floor 1', 'Available'),
-('M3', 'Motorcycle', 'Floor 1', 'Available'),
-('V1', 'Van', 'Floor 2', 'Available'),
-('V2', 'Van', 'Floor 2', 'Available');
+INSERT INTO rates (vehicle_type, rate_per_hour, whole_day_rate, overnight_rate, penalty_amount) VALUES
+('Motorcycle', 20.00, 150.00, 200.00, 100.00),
+('Car', 40.00, 300.00, 400.00, 200.00),
+('Van', 60.00, 450.00, 600.00, 300.00);
+
+INSERT INTO parking_areas (area_name) VALUES
+('Gaisano'),
+('Robinson');
+
+-- Keep original slot_ids (1..10): A1,A2,A3,M1,V1 -> Gaisano (1); A4,A5,M2,M3,V2 -> Robinson (2)
+INSERT INTO parking_slots (slot_code, vehicle_type, area_id, floor_level, status) VALUES
+('A1', 'Car', 1, 'Floor 1', 'Available'),
+('A2', 'Car', 1, 'Floor 1', 'Available'),
+('A3', 'Car', 1, 'Floor 1', 'Available'),
+('A4', 'Car', 2, 'Floor 1', 'Available'),
+('A5', 'Car', 2, 'Floor 1', 'Maintenance'),
+('M1', 'Motorcycle', 1, 'Floor 1', 'Available'),
+('M2', 'Motorcycle', 2, 'Floor 1', 'Available'),
+('M3', 'Motorcycle', 2, 'Floor 1', 'Available'),
+('V1', 'Van', 1, 'Floor 2', 'Available'),
+('V2', 'Van', 2, 'Floor 2', 'Available');
 
 INSERT INTO customers (full_name, phone, plate_number, vehicle_type) VALUES
 ('Juan Dela Cruz', '09171234567', 'ABC-1234', 'Car'),
@@ -684,40 +856,45 @@ INSERT INTO subscriptions (customer_id, plan_name, start_date, end_date, monthly
 (2, 'Quarterly', DATE_SUB(CURDATE(), INTERVAL 5 DAY), DATE_ADD(CURDATE(), INTERVAL 85 DAY), 4000.00, 'Active'),
 (3, 'Monthly', DATE_SUB(CURDATE(), INTERVAL 40 DAY), DATE_SUB(CURDATE(), INTERVAL 10 DAY), 1500.00, 'Active');
 
--- Sample vehicle entries using stored procedure
--- Sample parked vehicles (trigger marks their slots as Occupied)
--- Sample parked vehicles (trigger marks their slots as Occupied)
-INSERT INTO parking_tickets (plate_number, vehicle_type, slot_id, customer_id) VALUES
-('ABC-1234', 'Car', 1, 1),
-('NON-4444', 'Car', 2, NULL),
-('MOTO-777', 'Motorcycle', 6, NULL);
+-- Sample tickets inserted directly (triggers update slot status and activity logs without result sets)
+INSERT INTO parking_tickets (plate_number, vehicle_type, slot_id, customer_id, entry_time, ticket_status) VALUES
+('ABC-1234', 'Car', 1, 1, NOW(), 'Parked'),
+('NON-4444', 'Car', 2, NULL, NOW(), 'Parked'),
+('MOTO-777', 'Motorcycle', 6, NULL, DATE_SUB(NOW(), INTERVAL 3 HOUR), 'Parked');
 
--- Simulate one completed exit from 3 hours ago so revenue is non-zero
--- (trigger frees the slot and logs the exit)
+-- Complete the sample motorcycle ticket from 3 hours ago with Hourly rate and reference_no
 UPDATE parking_tickets
-SET entry_time = DATE_SUB(NOW(), INTERVAL 3 HOUR),
-    exit_time = NOW(),
+SET exit_time = NOW(),
     total_hours = 3,
+    parking_type = 'Hourly',
+    penalty_amount = 0.00,
     fee_amount = 60.00,
+    reference_no = 'REFMOTO00001',
     ticket_status = 'Completed'
 WHERE plate_number = 'MOTO-777' AND ticket_status = 'Parked';
 
 -- ------------------------------------------------------------
--- 6. TEST QUERIES (run these one at a time in the SQL tab, not during import)
+-- 6. TEST QUERIES (Uncomment to test in MySQL Workbench)
 -- ------------------------------------------------------------
--- CALL sp_get_dashboard_summary();
--- CALL sp_get_slots('ALL');
--- CALL sp_get_active_tickets();
--- CALL sp_get_customers();
--- SELECT fn_CheckSubscriptionStatus('ABC-1234') AS juan_status;
--- SELECT fn_CheckSubscriptionStatus('VAN-9012') AS pedro_status;
--- SELECT fn_CalculateParkingFee('Car', DATE_SUB(NOW(), INTERVAL 3 HOUR), NOW(), 0) AS walkin_car_3hrs_fee;
 
-CALL sp_get_dashboard_summary();
-CALL sp_get_slots('ALL');
-CALL sp_get_active_tickets();
-CALL sp_get_customers();
+-- Fee for 5 hours same day (Car = 5 * 40.00 = 200.00, Hourly)
+-- SELECT fn_GetParkingType('2026-01-10 08:00:00', '2026-01-10 13:00:00') AS type_5hr,
+--        fn_GetPenalty('Car', '2026-01-10 08:00:00', '2026-01-10 13:00:00') AS penalty_5hr,
+--        fn_CalculateParkingFee('Car', '2026-01-10 08:00:00', '2026-01-10 13:00:00', 0) AS fee_5hr;
 
-SELECT fn_CheckSubscriptionStatus('ABC-1234') AS juan_status;
-SELECT fn_CheckSubscriptionStatus('VAN-9012') AS pedro_status;
-SELECT fn_CalculateParkingFee('Car', DATE_SUB(NOW(), INTERVAL 3 HOUR), NOW(), 0) AS walkin_car_3hrs_fee;
+-- Fee for 13 hours same day (Car = 300.00, Whole Day)
+-- SELECT fn_GetParkingType('2026-01-10 07:00:00', '2026-01-10 20:00:00') AS type_13hr_same_day,
+--        fn_GetPenalty('Car', '2026-01-10 07:00:00', '2026-01-10 20:00:00') AS penalty_13hr_same_day,
+--        fn_CalculateParkingFee('Car', '2026-01-10 07:00:00', '2026-01-10 20:00:00', 0) AS fee_13hr_same_day;
+
+-- Fee for 13 hours crossing midnight (Car = 400.00 + 200.00 penalty = 600.00, Overnight)
+-- SELECT fn_GetParkingType('2026-01-10 14:00:00', '2026-01-11 03:00:00') AS type_13hr_overnight,
+--        fn_GetPenalty('Car', '2026-01-10 14:00:00', '2026-01-11 03:00:00') AS penalty_13hr_overnight,
+--        fn_CalculateParkingFee('Car', '2026-01-10 14:00:00', '2026-01-11 03:00:00', 0) AS fee_13hr_overnight;
+
+-- Fee for an active subscriber (always 0.00, no penalty)
+-- SELECT fn_CalculateParkingFee('Car', '2026-01-10 14:00:00', '2026-01-11 03:00:00', 1) AS fee_subscriber;
+
+-- Area summary and exit receipt test
+-- CALL sp_get_area_summary();
+-- CALL sp_ProcessVehicleExit('NON-4444');

@@ -24,7 +24,15 @@
 
     <div id="message-box" class="message-box" role="alert" aria-live="polite"></div>
 
+    <div id="area-summary-cards" class="cards-grid"></div>
+
     <div class="toolbar">
+      <div class="form-group">
+        <label for="area-filter">Filter by Area</label>
+        <select id="area-filter">
+          <option value="ALL">All Areas</option>
+        </select>
+      </div>
       <div class="form-group">
         <label for="status-filter">Filter by Status</label>
         <select id="status-filter">
@@ -43,16 +51,21 @@
 
   <script src="script.js"></script>
   <script>
-    // Load slots from backend and group them by floor_level
+    // Load slots and area summary from backend and group by area_name
     async function loadSlots() {
       const statusEl = document.getElementById('loading-status');
       const refreshBtn = document.getElementById('refresh-btn');
+      const areaFilterEl = document.getElementById('area-filter');
+      const selectedArea = areaFilterEl.value;
       const filter = document.getElementById('status-filter').value;
 
       statusEl.textContent = 'Loading...';
       setButtonLoading(refreshBtn, true, 'Loading...');
 
-      const result = await apiRequest('/api/slots?status=' + encodeURIComponent(filter));
+      const [result, summaryRes] = await Promise.all([
+        apiRequest('/api/slots?status=' + encodeURIComponent(filter)),
+        apiRequest('/api/areas/summary')
+      ]);
 
       statusEl.textContent = '';
       setButtonLoading(refreshBtn, false);
@@ -62,7 +75,34 @@
         return;
       }
 
-      const slots = result.data || [];
+      const allSlots = result.data || [];
+      const summaries = summaryRes.success ? (summaryRes.data || []) : [];
+
+      // Populate Area filter dropdown and summary cards
+      if (summaries.length > 0) {
+        areaFilterEl.innerHTML = '<option value="ALL">All Areas</option>' +
+          summaries
+            .map((a) => `<option value="${a.area_id}">${escapeHtml(a.area_name)} (${a.available_slots} available)</option>`)
+            .join('');
+        areaFilterEl.value = selectedArea;
+
+        document.getElementById('area-summary-cards').innerHTML = summaries
+          .map((a) => `
+            <div class="card">
+              <div class="card-label">${escapeHtml(a.area_name)} Area</div>
+              <div class="card-value">${a.available_slots} / ${a.total_slots}</div>
+              <p class="page-subtitle" style="margin: 6px 0 0 0;">
+                Available &mdash; Car: ${a.available_car}, Moto: ${a.available_motorcycle}, Van: ${a.available_van}
+              </p>
+            </div>
+          `)
+          .join('');
+      }
+
+      const slots = selectedArea === 'ALL'
+        ? allSlots
+        : allSlots.filter((s) => String(s.area_id) === selectedArea);
+
       const container = document.getElementById('slots-container');
 
       if (slots.length === 0) {
@@ -70,16 +110,24 @@
         return;
       }
 
-      // Group slots by floor area
+      // Group slots by area_name
       const groups = {};
       slots.forEach((slot) => {
-        const area = slot.floor_level || 'General Area';
+        const area = slot.area_name || 'General Area';
         if (!groups[area]) groups[area] = [];
         groups[area].push(slot);
       });
 
       container.innerHTML = Object.keys(groups)
         .map((area) => {
+          const areaSum = summaries.find((s) => s.area_name === area);
+          const summaryLine = areaSum
+            ? `<p class="page-subtitle" style="margin-bottom: 14px;">
+                 <strong>${areaSum.available_slots} available / ${areaSum.total_slots} total</strong>
+                 &mdash; Available: Car (${areaSum.available_car}), Motorcycle (${areaSum.available_motorcycle}), Van (${areaSum.available_van})
+               </p>`
+            : '';
+
           const cardsHtml = groups[area]
             .map((slot) => {
               let statusClass = 'slot-available';
@@ -101,8 +149,10 @@
               return `
                 <div class="slot-card ${statusClass}">
                   <h3>Slot ${escapeHtml(slot.slot_code)}</h3>
+                  <p><strong>Area:</strong> ${escapeHtml(slot.area_name)}</p>
                   <p><strong>Status:</strong> ${escapeHtml(slot.status)}</p>
                   <p><strong>Type:</strong> ${escapeHtml(slot.vehicle_type)}</p>
+                  <p><strong>Level:</strong> ${escapeHtml(slot.floor_level)}</p>
                   ${parkedInfo}
                   ${toggleBtn}
                 </div>
@@ -113,6 +163,7 @@
           return `
             <section class="panel">
               <h2 class="panel-title">${escapeHtml(area)}</h2>
+              ${summaryLine}
               <div class="slots-grid">${cardsHtml}</div>
             </section>
           `;
@@ -141,6 +192,7 @@
       loadSlots();
     }
 
+    document.getElementById('area-filter').addEventListener('change', loadSlots);
     document.getElementById('status-filter').addEventListener('change', loadSlots);
     document.getElementById('refresh-btn').addEventListener('click', loadSlots);
 

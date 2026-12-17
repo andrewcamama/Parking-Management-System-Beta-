@@ -51,14 +51,35 @@ app.put('/api/slots/:slot_id', async (req, res) => {
   }
 });
 
+// Get all parking areas for dropdowns
+app.get('/api/areas', async (req, res) => {
+  try {
+    const [rows] = await pool.query('SELECT area_id, area_name FROM parking_areas ORDER BY area_id');
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.sqlMessage || err.message });
+  }
+});
+
+// Get slot counts per parking area
+app.get('/api/areas/summary', async (req, res) => {
+  try {
+    const [results] = await pool.query('CALL sp_get_area_summary()');
+    res.json({ success: true, data: results[0] });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.sqlMessage || err.message });
+  }
+});
+
 // Register a vehicle entry and assign a parking slot
 app.post('/api/entry', async (req, res) => {
   try {
-    const { plate_number, vehicle_type, slot_id } = req.body;
-    const [results] = await pool.query('CALL sp_RegisterVehicleEntry(?, ?, ?)', [
+    const { plate_number, vehicle_type, slot_id, area_id } = req.body;
+    const [results] = await pool.query('CALL sp_RegisterVehicleEntry(?, ?, ?, ?)', [
       plate_number || '',
       vehicle_type || '',
-      slot_id || null
+      slot_id || null,
+      area_id || null
     ]);
     res.json({ success: true, data: results[0][0] });
   } catch (err) {
