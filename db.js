@@ -9,6 +9,7 @@ const pool = mysql.createPool({
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'parking_db',
+  charset: 'utf8mb4_unicode_ci',
   waitForConnections: true,
   connectionLimit: 10
 });

@@ -5,7 +5,7 @@
 DROP DATABASE IF EXISTS parking_db;
 CREATE DATABASE parking_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE parking_db;
-SET NAMES utf8mb4;
+SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------
 -- 1. TABLES
@@ -18,7 +18,7 @@ CREATE TABLE customers (
     plate_number VARCHAR(20) NOT NULL UNIQUE,
     vehicle_type ENUM('Car', 'Motorcycle', 'Van') NOT NULL DEFAULT 'Car',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE subscriptions (
     subscription_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -29,12 +29,12 @@ CREATE TABLE subscriptions (
     monthly_fee DECIMAL(10, 2) NOT NULL,
     status ENUM('Active', 'Expired', 'Cancelled') NOT NULL DEFAULT 'Active',
     FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE CASCADE
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE parking_areas (
     area_id INT AUTO_INCREMENT PRIMARY KEY,
     area_name VARCHAR(50) NOT NULL UNIQUE
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE parking_slots (
     slot_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -44,7 +44,7 @@ CREATE TABLE parking_slots (
     floor_level VARCHAR(20) NOT NULL DEFAULT 'Floor 1',
     status ENUM('Available', 'Occupied', 'Maintenance') NOT NULL DEFAULT 'Available',
     FOREIGN KEY (area_id) REFERENCES parking_areas(area_id)
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE parking_tickets (
     ticket_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -62,14 +62,14 @@ CREATE TABLE parking_tickets (
     ticket_status ENUM('Parked', 'Completed') NOT NULL DEFAULT 'Parked',
     FOREIGN KEY (slot_id) REFERENCES parking_slots(slot_id),
     FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE SET NULL
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE activity_logs (
     log_id INT AUTO_INCREMENT PRIMARY KEY,
     action_type VARCHAR(30) NOT NULL,
     description VARCHAR(255) NOT NULL,
     logged_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE rates (
     rate_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -78,7 +78,7 @@ CREATE TABLE rates (
     whole_day_rate DECIMAL(10, 2) NOT NULL,
     overnight_rate DECIMAL(10, 2) NOT NULL,
     penalty_amount DECIMAL(10, 2) NOT NULL
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------
 -- 2. FUNCTIONS (Subscription status, parking type, penalty & fee)
@@ -87,12 +87,12 @@ CREATE TABLE rates (
 DELIMITER //
 
 -- Returns 'Active', 'Expired', or 'None' based on latest subscription dates and status
-CREATE FUNCTION fn_CheckSubscriptionStatus(p_plate VARCHAR(20))
-RETURNS VARCHAR(20)
+CREATE FUNCTION fn_CheckSubscriptionStatus(p_plate VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci)
+RETURNS VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci
 DETERMINISTIC
 READS SQL DATA
 BEGIN
-    DECLARE v_status VARCHAR(20) DEFAULT NULL;
+    DECLARE v_status VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
     DECLARE v_start DATE DEFAULT NULL;
     DECLARE v_end DATE DEFAULT NULL;
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_status = NULL;
@@ -105,7 +105,7 @@ BEGIN
     INTO v_status, v_start, v_end
     FROM customers c
     INNER JOIN subscriptions s ON c.customer_id = s.customer_id
-    WHERE c.plate_number = UPPER(TRIM(p_plate))
+    WHERE c.plate_number = (UPPER(TRIM(p_plate)) COLLATE utf8mb4_unicode_ci)
     ORDER BY s.subscription_id DESC
     LIMIT 1;
 
@@ -125,7 +125,7 @@ CREATE FUNCTION fn_GetParkingType(
     p_entry_time DATETIME,
     p_exit_time DATETIME
 )
-RETURNS VARCHAR(20)
+RETURNS VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci
 DETERMINISTIC
 NO SQL
 BEGIN
@@ -150,7 +150,7 @@ END //
 
 -- Returns overnight penalty when a 12+ hour stay crosses midnight
 CREATE FUNCTION fn_GetPenalty(
-    p_vehicle_type VARCHAR(20),
+    p_vehicle_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
     p_entry_time DATETIME,
     p_exit_time DATETIME
 )
@@ -171,7 +171,7 @@ BEGIN
     IF v_minutes >= (c_whole_day_hours * 60) AND v_crosses_midnight = 1 THEN
         SELECT penalty_amount INTO v_penalty
         FROM rates
-        WHERE vehicle_type = p_vehicle_type
+        WHERE vehicle_type = (p_vehicle_type COLLATE utf8mb4_unicode_ci)
         LIMIT 1;
 
         RETURN IFNULL(v_penalty, 0.00);
@@ -182,7 +182,7 @@ END //
 
 -- Calculates total parking fee using fn_GetParkingType, fn_GetPenalty, and rates table
 CREATE FUNCTION fn_CalculateParkingFee(
-    p_vehicle_type VARCHAR(20),
+    p_vehicle_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
     p_entry_time DATETIME,
     p_exit_time DATETIME,
     p_is_subscriber TINYINT
@@ -192,7 +192,7 @@ DETERMINISTIC
 READS SQL DATA
 BEGIN
     DECLARE v_hours INT;
-    DECLARE v_parking_type VARCHAR(20);
+    DECLARE v_parking_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
     DECLARE v_penalty DECIMAL(10, 2) DEFAULT 0.00;
     DECLARE v_hourly DECIMAL(10, 2) DEFAULT 40.00;
     DECLARE v_whole_day DECIMAL(10, 2) DEFAULT 300.00;
@@ -209,7 +209,7 @@ BEGIN
     SELECT rate_per_hour, whole_day_rate, overnight_rate
     INTO v_hourly, v_whole_day, v_overnight
     FROM rates
-    WHERE vehicle_type = p_vehicle_type
+    WHERE vehicle_type = (p_vehicle_type COLLATE utf8mb4_unicode_ci)
     LIMIT 1;
 
     IF v_parking_type = 'Whole Day' THEN
@@ -298,14 +298,14 @@ END //
 
 -- 4.2 Assign or validate a parking slot (optionally restricted to an area)
 CREATE PROCEDURE sp_AssignParkingSlot(
-    IN p_vehicle_type VARCHAR(20),
+    IN p_vehicle_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
     IN p_slot_id INT,
     IN p_area_id INT,
     OUT o_slot_id INT
 )
 BEGIN
-    DECLARE v_slot_status VARCHAR(20) DEFAULT NULL;
-    DECLARE v_slot_vtype VARCHAR(20) DEFAULT NULL;
+    DECLARE v_slot_status VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
+    DECLARE v_slot_vtype VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
     DECLARE v_slot_area INT DEFAULT NULL;
 
     SET o_slot_id = NULL;
@@ -315,7 +315,8 @@ BEGIN
             SET o_slot_id = (
                 SELECT slot_id
                 FROM parking_slots
-                WHERE status = 'Available' AND vehicle_type = p_vehicle_type
+                WHERE status = 'Available'
+                  AND vehicle_type = (p_vehicle_type COLLATE utf8mb4_unicode_ci)
                 ORDER BY slot_id
                 LIMIT 1
             );
@@ -328,7 +329,7 @@ BEGIN
                 SELECT slot_id
                 FROM parking_slots
                 WHERE status = 'Available'
-                  AND vehicle_type = p_vehicle_type
+                  AND vehicle_type = (p_vehicle_type COLLATE utf8mb4_unicode_ci)
                   AND area_id = p_area_id
                 ORDER BY slot_id
                 LIMIT 1
@@ -352,7 +353,7 @@ BEGIN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot is not available.';
         END IF;
 
-        IF v_slot_vtype <> p_vehicle_type THEN
+        IF v_slot_vtype <> (p_vehicle_type COLLATE utf8mb4_unicode_ci) THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Selected slot does not match the vehicle type.';
         END IF;
 
@@ -366,24 +367,24 @@ END //
 
 -- 4.3 Vehicle Entry (p_slot_id NULL = auto-assign; p_area_id NULL = any area)
 CREATE PROCEDURE sp_RegisterVehicleEntry(
-    IN p_plate VARCHAR(20),
-    IN p_vehicle_type VARCHAR(20),
+    IN p_plate VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
+    IN p_vehicle_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
     IN p_slot_id INT,
     IN p_area_id INT
 )
 BEGIN
-    DECLARE v_plate VARCHAR(20);
+    DECLARE v_plate VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
     DECLARE v_already_parked INT DEFAULT 0;
     DECLARE v_slot_id INT DEFAULT NULL;
     DECLARE v_customer_id INT DEFAULT NULL;
 
-    SET v_plate = UPPER(TRIM(p_plate));
+    SET v_plate = UPPER(TRIM(p_plate)) COLLATE utf8mb4_unicode_ci;
 
     IF v_plate IS NULL OR v_plate = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Plate number is required.';
     END IF;
 
-    IF p_vehicle_type NOT IN ('Car', 'Motorcycle', 'Van') THEN
+    IF (p_vehicle_type COLLATE utf8mb4_unicode_ci) NOT IN ('Car', 'Motorcycle', 'Van') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid vehicle type.';
     END IF;
 
@@ -427,7 +428,7 @@ BEGIN
 END //
 
 -- 4.4 Slot Monitoring (pass NULL or 'ALL' to see all slots)
-CREATE PROCEDURE sp_get_slots(IN p_status VARCHAR(20))
+CREATE PROCEDURE sp_get_slots(IN p_status VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci)
 BEGIN
     SELECT
         s.slot_id,
@@ -445,7 +446,10 @@ BEGIN
     INNER JOIN parking_areas a ON s.area_id = a.area_id
     LEFT JOIN parking_tickets t
         ON s.slot_id = t.slot_id AND t.ticket_status = 'Parked'
-    WHERE p_status IS NULL OR p_status = '' OR p_status = 'ALL' OR s.status = p_status
+    WHERE p_status IS NULL
+       OR p_status = ''
+       OR (p_status COLLATE utf8mb4_unicode_ci) = 'ALL'
+       OR s.status = (p_status COLLATE utf8mb4_unicode_ci)
     ORDER BY a.area_id, s.slot_code;
 END //
 
@@ -469,10 +473,10 @@ END //
 -- 4.6 Update Slot Status (toggle between Available and Maintenance)
 CREATE PROCEDURE sp_update_slot_status(
     IN p_slot_id INT,
-    IN p_status VARCHAR(20)
+    IN p_status VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci
 )
 BEGIN
-    DECLARE v_current_status VARCHAR(20) DEFAULT NULL;
+    DECLARE v_current_status VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
 
     SET v_current_status = (SELECT status FROM parking_slots WHERE slot_id = p_slot_id);
 
@@ -484,12 +488,12 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot change status of an occupied slot.';
     END IF;
 
-    IF p_status NOT IN ('Available', 'Maintenance') THEN
+    IF (p_status COLLATE utf8mb4_unicode_ci) NOT IN ('Available', 'Maintenance') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Status must be Available or Maintenance.';
     END IF;
 
     UPDATE parking_slots
-    SET status = p_status
+    SET status = (p_status COLLATE utf8mb4_unicode_ci)
     WHERE slot_id = p_slot_id;
 
     INSERT INTO activity_logs (action_type, description)
@@ -525,24 +529,24 @@ BEGIN
 END //
 
 -- 4.8 Vehicle Exit (compute parking type, penalty, fee, unique reference_no, complete ticket)
-CREATE PROCEDURE sp_ProcessVehicleExit(IN p_plate VARCHAR(20))
+CREATE PROCEDURE sp_ProcessVehicleExit(IN p_plate VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci)
 BEGIN
-    DECLARE v_plate VARCHAR(20);
+    DECLARE v_plate VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
     DECLARE v_ticket_id INT DEFAULT NULL;
-    DECLARE v_vehicle_type VARCHAR(20);
+    DECLARE v_vehicle_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
     DECLARE v_entry_time DATETIME;
     DECLARE v_exit_time DATETIME;
     DECLARE v_is_sub TINYINT;
     DECLARE v_hours INT;
-    DECLARE v_parking_type VARCHAR(20);
+    DECLARE v_parking_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
     DECLARE v_penalty DECIMAL(10, 2);
     DECLARE v_fee DECIMAL(10, 2);
-    DECLARE v_chars VARCHAR(36) DEFAULT 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    DECLARE v_ref VARCHAR(12);
+    DECLARE v_chars VARCHAR(36) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    DECLARE v_ref VARCHAR(12) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
     DECLARE v_ref_exists INT DEFAULT 1;
     DECLARE v_i INT;
 
-    SET v_plate = UPPER(TRIM(p_plate));
+    SET v_plate = UPPER(TRIM(p_plate)) COLLATE utf8mb4_unicode_ci;
 
     IF v_plate IS NULL OR v_plate = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Plate number is required.';
@@ -643,14 +647,14 @@ END //
 
 -- 4.10 Register a Customer + Subscription (rejects overlapping active subscriptions)
 CREATE PROCEDURE sp_RegisterSubscription(
-    IN p_full_name VARCHAR(100),
-    IN p_phone VARCHAR(20),
-    IN p_plate VARCHAR(20),
-    IN p_vehicle_type VARCHAR(20),
-    IN p_plan_name VARCHAR(20)
+    IN p_full_name VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
+    IN p_phone VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
+    IN p_plate VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
+    IN p_vehicle_type VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
+    IN p_plan_name VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci
 )
 BEGIN
-    DECLARE v_plate VARCHAR(20);
+    DECLARE v_plate VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;
     DECLARE v_customer_id INT DEFAULT NULL;
     DECLARE v_months INT DEFAULT 1;
     DECLARE v_fee DECIMAL(10, 2) DEFAULT 1500.00;
@@ -659,13 +663,13 @@ BEGIN
     DECLARE v_overlap_count INT DEFAULT 0;
     DECLARE v_sub_id INT;
 
-    SET v_plate = UPPER(TRIM(p_plate));
+    SET v_plate = UPPER(TRIM(p_plate)) COLLATE utf8mb4_unicode_ci;
 
     IF TRIM(p_full_name) = '' OR TRIM(p_phone) = '' OR v_plate = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Name, phone, and plate number are required.';
     END IF;
 
-    CASE p_plan_name
+    CASE (p_plan_name COLLATE utf8mb4_unicode_ci)
         WHEN 'Quarterly' THEN
             SET v_months = 3;
             SET v_fee = 4000.00;
@@ -735,10 +739,10 @@ END //
 -- 4.11 Renew or Cancel a Subscription
 CREATE PROCEDURE sp_update_subscription_status(
     IN p_subscription_id INT,
-    IN p_action VARCHAR(20)
+    IN p_action VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci
 )
 BEGIN
-    DECLARE v_plan VARCHAR(20) DEFAULT NULL;
+    DECLARE v_plan VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
     DECLARE v_end DATE;
     DECLARE v_months INT DEFAULT 1;
 
@@ -751,7 +755,7 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Subscription not found.';
     END IF;
 
-    IF p_action = 'Renew' THEN
+    IF (p_action COLLATE utf8mb4_unicode_ci) = 'Renew' THEN
         CASE v_plan
             WHEN 'Quarterly' THEN SET v_months = 3;
             WHEN 'Annual' THEN SET v_months = 12;
@@ -766,7 +770,7 @@ BEGIN
 
         INSERT INTO activity_logs (action_type, description)
         VALUES ('SUBSCRIPTION', CONCAT('Renewed subscription ID ', p_subscription_id));
-    ELSEIF p_action = 'Cancel' THEN
+    ELSEIF (p_action COLLATE utf8mb4_unicode_ci) = 'Cancel' THEN
         UPDATE subscriptions
         SET status = 'Cancelled'
         WHERE subscription_id = p_subscription_id;
@@ -783,8 +787,8 @@ END //
 -- 4.12 Update a Customer's name and phone number
 CREATE PROCEDURE sp_UpdateCustomer(
     IN p_customer_id INT,
-    IN p_full_name VARCHAR(100),
-    IN p_phone VARCHAR(20)
+    IN p_full_name VARCHAR(100) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci,
+    IN p_phone VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci
 )
 BEGIN
     DECLARE v_exists INT DEFAULT 0;
